@@ -90,7 +90,23 @@ pub fn get(field: &str) -> Value {
         "break"|"separator" => info_simple("text", String::new()),
         "custom" => Value::Text(String::new()),
         "user" => info_simple("name", std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "?".into())),
-        "host" => info_simple("name", hostname()),
+        "host" => {
+            let name = hostname();
+            let mut f=std::collections::BTreeMap::new();
+            f.insert("text".into(), name.clone());
+            f.insert("name".into(), name.clone());
+            if cfg!(target_os="linux") {
+                let model = read("/sys/devices/virtual/dmi/id/product_name").trim().to_string();
+                let ver = read("/sys/devices/virtual/dmi/id/product_version").trim().to_string();
+                let vendor = read("/sys/devices/virtual/dmi/id/sys_vendor").trim().to_string();
+                if !model.is_empty() { f.insert("model".into(), model.clone()); }
+                if !ver.is_empty() { f.insert("version".into(), ver.clone()); }
+                if !vendor.is_empty() { f.insert("vendor".into(), vendor.clone()); }
+                let text = if !model.is_empty() { if !vendor.is_empty() && !model.to_lowercase().contains(&vendor.to_lowercase()) { format!("{vendor} {model}") } else { model } } else { name.clone() };
+                return Value::Info{ text: text.clone(), fields: { f.insert("text".into(), text.clone()); f } };
+            }
+            Value::Info{ text:name, fields:f }
+        },
         "os" => info_os(),
         "kernel" => info_simple("release", kernel()),
         "arch" => info_simple("arch", std::env::consts::ARCH.to_string()),
@@ -109,7 +125,7 @@ pub fn get(field: &str) -> Value {
         "public_ip" => info_simple("ip", public_ip()),
         "battery" => info_simple("battery", battery()),
         "temperature" => info_simple("temp", temperature()),
-        "resolution" => info_simple("resolution", resolution()),
+        "resolution" => info_display(),
         "shell" => info_shell(),
         "terminal" => info_terminal(),
         "de" => info_simple("de", de()),
@@ -122,7 +138,7 @@ pub fn get(field: &str) -> Value {
         "date" => info_simple("date", date_now()),
         "motherboard" => info_simple("name", motherboard()),
         "bios" => info_simple("version", bios()),
-        "display" => info_simple("resolution", resolution()),
+        "display" => info_display(),
         "audio" => info_simple("device", audio()),
         "bluetooth" => info_simple("state", bluetooth()),
         "power" => info_simple("state", power()),
@@ -262,15 +278,25 @@ fn cpu() -> String { match info_cpu() { Value::Info{text,..}=>text, Value::Text(
 fn info_cpu() -> Value {
     let mut f=std::collections::BTreeMap::new();
     let mut name = String::new();
+    let cores = std::thread::available_parallelism().map(|n| n.get().to_string()).unwrap_or("?".into());
+    f.insert("cores".into(), cores.clone());
     if cfg!(target_os="linux") {
         let s = read("/proc/cpuinfo");
-        for line in s.lines() { if line.to_lowercase().starts_with("model name") { if let Some((_,v))=line.split_once(':') { name=v.trim().to_string(); break; } } }
-        if let Some(line)=s.lines().find(|l| l.to_lowercase().starts_with("cpu(s)") || l.to_lowercase().starts_with("cpu cores")) { }
-        let cores = std::thread::available_parallelism().map(|n| n.get().to_string()).unwrap_or("?".into());
-        f.insert("cores".into(), cores);
+        for line in s.lines() { let l=line.to_lowercase(); if l.starts_with("model name") { if let Some((_,v))=line.split_once(':') { name=v.trim().to_string(); break; } } }
+        if let Ok(freq)=fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") {
+            if let Ok(khz)=freq.trim().parse::<f64>() { f.insert("freq_ghz".into(), format!("{:.2}", khz/1_000_000.0)); }
+        }
     }
-    if cfg!(target_os="macos") { name = cmd("sysctl", &["-n","machdep.cpu.brand_string"]); f.insert("cores".into(), cmd("sysctl", &["-n","hw.logicalcpu"])); }
-    if cfg!(target_os="windows") { name = cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)"]); f.insert("cores".into(), cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors"])); }
+    if cfg!(target_os="macos") {
+        name = cmd("sysctl", &["-n","machdep.cpu.brand_string"]);
+        let c = cmd("sysctl", &["-n","hw.logicalcpu"]); if !c.is_empty(){ f.insert("cores".into(), c); }
+        let freq = cmd("sysctl", &["-n","hw.cpufrequency_max"]); if let Ok(hz)=freq.trim().parse::<f64>() { if hz>0.0 { f.insert("freq_ghz".into(), format!("{:.2}", hz/1_000_000_000.0)); } }
+    }
+    if cfg!(target_os="windows") {
+        name = cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)"]);
+        let c = cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors"]); if !c.is_empty(){ f.insert("cores".into(), c); }
+        let mhz = cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty MaxClockSpeed)"]); if let Ok(m)=mhz.trim().parse::<f64>() { if m>0.0 { f.insert("freq_ghz".into(), format!("{:.2}", m/1000.0)); } }
+    }
     if name.is_empty() { name = std::env::consts::ARCH.to_string(); }
     f.insert("name".into(), name.clone());
     Value::Info { text:name, fields:f }
@@ -279,6 +305,7 @@ fn info_cpu() -> Value {
 fn gpu() -> String { match info_gpu() { Value::Info{text,..}=>text, Value::Text(s)=>s, _=>"?".into() } }
 fn info_gpu() -> Value {
     let mut names: Vec<String> = vec![];
+    let mut drivers: Vec<String> = vec![];
     if cfg!(target_os="linux") {
         if let Ok(entries) = fs::read_dir("/sys/class/drm") {
             for e in entries.flatten() {
@@ -287,14 +314,17 @@ fn info_gpu() -> Value {
                 if vendor.is_empty()||device.is_empty(){continue;}
                 let label=pci_lookup(&vendor,&device).unwrap_or_else(|| format!("{vendor}:{device}"));
                 if !names.contains(&label){names.push(label);}
+                let drv = fs::read_link(dev.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
+                if !drv.is_empty() && !drivers.contains(&drv) { drivers.push(drv); }
             }
         }
         if names.is_empty() { let out=cmd("sh",&["-c","lspci 2>/dev/null | grep -Ei 'vga|3d|display' | head -n1 | sed 's/.*: //' "]); if !out.is_empty(){ names.push(out.lines().next().unwrap_or("?").to_string()); } }
     }
     if cfg!(target_os="macos") { let o=cmd("sh",&["-c","system_profiler SPDisplaysDataType 2>/dev/null | awk -F': ' '/Chipset Model/{print $2; exit}'"]); if !o.is_empty(){ names.push(o); } }
-    if cfg!(target_os="windows") { let o=cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name)"]); if !o.is_empty(){ names.push(o); } }
+    if cfg!(target_os="windows") { let o=cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name)"]); if !o.is_empty(){ names.push(o); } let d=cmd("powershell",&["-NoProfile","-Command","(Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty DriverVersion)"]); if !d.is_empty(){ drivers.push(d); } }
     let text = if names.is_empty(){"?".into()} else {names.join(", ")};
     let mut f=std::collections::BTreeMap::new(); f.insert("name".into(), text.clone()); f.insert("count".into(), names.len().to_string());
+    if !drivers.is_empty() { f.insert("driver".into(), drivers.join(", ")); }
     Value::Info{ text, fields:f }
 }
 fn pci_lookup(vendor: &str, device: &str) -> Option<String> {
@@ -464,27 +494,48 @@ fn temperature() -> String {
     if cfg!(target_os="macos") { let o=cmd("sh",&["-c","istats cpu temp 2>/dev/null | awk '{print $3; exit}'"]); if !o.is_empty() { return o; } }
     "?".into()
 }
-fn resolution() -> String {
+fn resolution() -> String { match info_display() { Value::Info{text,..}=>text, Value::Text(s)=>s, _=>"?".into() } }
+fn info_display() -> Value {
+    let mut res: Vec<String> = vec![];
     if cfg!(target_os="linux") {
-        if let Ok(entries)=fs::read_dir("/sys/class/drm") { for e in entries.flatten() { let n=e.file_name().to_string_lossy().to_string(); if !n.contains('-') { continue; } let modes=read(e.path().join("modes")); if let Some(first)=modes.lines().next() { let t=first.trim(); if !t.is_empty() { return t.to_string(); } } } }
-        let out=cmd("sh",&["-c","xrandr --current 2>/dev/null | awk '/\\*/{print $1; exit}'"]); if !out.is_empty() { return out; }
+        let out = cmd("sh", &["-c", "xrandr --current 2>/dev/null | awk '/ connected/{if($3~/^[0-9]+x[0-9]+/){split($3,a,\"+\"); print a[1]} else if($4~/^[0-9]+x[0-9]+/){split($4,a,\"+\"); print a[1]}} /\\*/{print $1}'"]);
+        for line in out.lines() { let l=line.trim(); if !l.is_empty() && !res.contains(&l.to_string()) { res.push(l.to_string()); } }
+        if res.is_empty() {
+            if let Ok(entries) = fs::read_dir("/sys/class/drm") {
+                for e in entries.flatten() {
+                    let pth = e.path().join("modes");
+                    if let Ok(ms)=fs::read_to_string(pth) {
+                        if let Some(line)=ms.lines().next() {
+                            let l=line.trim();
+                            if !l.is_empty() && !res.contains(&l.to_string()) { res.push(l.to_string()); }
+                        }
+                    }
+                }
+            }
+        }
     }
-    if cfg!(target_os="macos") { let o=cmd("sh",&["-c","system_profiler SPDisplaysDataType 2>/dev/null | awk '/Resolution/{print $2\"x\"$4; exit}'"]); if !o.is_empty() { return o; } }
-    if cfg!(target_os="windows") { let o=cmd("powershell",&["-NoProfile","-Command","$v=Get-CimInstance Win32_VideoController | Select-Object -First 1; \"$($v.CurrentHorizontalResolution)x$($v.CurrentVerticalResolution)\""]); if !o.is_empty() && o!="x" { return o; } }
-    "?".into()
+    if cfg!(target_os="macos") { let out=cmd("sh",&["-c","system_profiler SPDisplaysDataType 2>/dev/null | awk '/Resolution/{print $2\"x\"$4; exit}'"]); if !out.is_empty() { res.push(out); } }
+    if cfg!(target_os="windows") { let out=cmd("powershell",&["-NoProfile","-Command","$v=Get-CimInstance Win32_VideoController | Select-Object -First 1; if($v){\"$($v.CurrentHorizontalResolution)x$($v.CurrentVerticalResolution)\"}"]); if !out.is_empty() { res.push(out); } }
+    let text = if res.is_empty(){"?".into()} else {res.join(", ")};
+    let mut f=std::collections::BTreeMap::new(); f.insert("text".into(), text.clone()); f.insert("resolution".into(), text.clone()); f.insert("count".into(), res.len().to_string());
+    Value::Info{ text, fields:f }
 }
 fn shell() -> String { match info_shell() { Value::Info{text,..}=>text, Value::Text(s)=>s, _=>"?".into() } }
 fn info_shell() -> Value {
     let path = std::env::var("SHELL").or_else(|_| std::env::var("COMSPEC")).unwrap_or("?".into());
     let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
-    let mut f=std::collections::BTreeMap::new(); f.insert("name".into(), name.clone()); f.insert("path".into(), path);
+    let mut f=std::collections::BTreeMap::new(); f.insert("name".into(), name.clone()); f.insert("path".into(), path.clone());
+    let ver = cmd(&path, &["--version"]);
+    if !ver.is_empty() { let first=ver.lines().next().unwrap_or("").trim().to_string(); if !first.is_empty(){ f.insert("version".into(), first); } }
     Value::Info{ text:name, fields:f }
 }
 fn terminal() -> String { match info_terminal() { Value::Info{text,..}=>text, Value::Text(s)=>s, _=>"?".into() } }
 fn info_terminal() -> Value {
-    let name = std::env::var("TERM_PROGRAM").or_else(|_| std::env::var("TERMINAL_EMULATOR")).or_else(|_| std::env::var("WT_SESSION")).or_else(|_| std::env::var("TERM")).unwrap_or("?".into());
+    let mut name = std::env::var("TERM_PROGRAM").or_else(|_| std::env::var("TERMINAL_EMULATOR")).unwrap_or_default();
+    if name.is_empty() { name = std::env::var("TERM").unwrap_or("?".into()); }
     let mut f=std::collections::BTreeMap::new(); f.insert("name".into(), name.clone());
-    if let Ok(v)=std::env::var("TERM_PROGRAM_VERSION") { f.insert("version".into(), v); }
+    if let Ok(v)=std::env::var("TERM_PROGRAM_VERSION") { f.insert("version".into(), v.clone()); }
+    if let Ok(v)=std::env::var("TERM") { f.insert("term".into(), v); }
     Value::Info{ text:name, fields:f }
 }
 fn de() -> String { if cfg!(target_os="macos") { return "Aqua".into(); } if cfg!(target_os="windows") { return "Windows Shell".into(); } std::env::var("XDG_CURRENT_DESKTOP").or_else(|_| std::env::var("DESKTOP_SESSION")).unwrap_or("?".into()) }

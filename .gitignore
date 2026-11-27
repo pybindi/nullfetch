@@ -10,3 +10,6 @@ htmlcov/
 dist/SHA256SUMS
 # Rust
 /target
+
+# nested clone / junk
+/nullfetch/

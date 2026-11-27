@@ -4,22 +4,27 @@ _nullfetch() {
     local fields='user host os kernel arch uptime boot_time loadavg cpu cpu_cores gpu ram swap disk disks network local_ip public_ip battery temperature resolution shell terminal de wm packages processes init locale timezone date motherboard bios display audio bluetooth power'
     local themes='default mono light neon dark nord gruvbox dracula tokyo solarized matrix'
     local image_modes='auto blocks ascii kitty iterm chafa viu jp2 img2txt timg sixel'
+    local logos='auto none alpine arch cactus cat coffee computer cow debian fedora frog gentoo ghost linux mint moon nixos opensuse penguin robot rocket skull tree ubuntu void'
+    local presets='minimal full dev server'
     _arguments \
         '(-h --help)'{-h,--help}'[show help]' \
         '--version[show version]' \
         '--no-logo[hide the ASCII logo]' \
-        '--logo[logo to show]:logo:(auto none alpine arch cactus cat coffee computer cow debian fedora frog gentoo ghost linux mint moon nixos opensuse penguin robot rocket skull tree ubuntu void)' \
+        '--logo[logo to show]:logo:('"$logos"')' \
         '--logo-file[custom ASCII art file]:file:_files' \
+        '--logo-color-1[primary logo color]:color:' \
+        '--logo-color-2[secondary logo color]:color:' \
         '--image[image to show]:file:_files' \
         '--image-file[image to show]:file:_files' \
-        '--image-mode[image renderer]:mode:('$image_modes')' \
+        '--image-mode[image renderer]:mode:('"$image_modes"')' \
         '--image-width[image width in columns]:columns:' \
         '--image-height[image height in lines]:lines:' \
         '--image-position[image position]:position:(side top bottom)' \
-        '--image-bg[transparent pixel color]:color:()' \
+        '--image-bg[transparent pixel color]:color:' \
         '--accent[accent color]:color:(black red green yellow blue magenta cyan white gray grey orange pink purple tux void arch debian ubuntu fedora opensuse alpine gentoo nixos manjaro mint kali raspbian pop)' \
         '--color[color mode]:mode:(auto always never)' \
-        '--theme[visual theme]:theme:('$themes')' \
+        '--theme[visual theme]:theme:('"$themes"')' \
+        '--preset[preset module set]:preset:('"$presets"')' \
         '--compact[tighter visual layout]' \
         '--no-color[disable colors]' \
         '--ascii[ASCII-only output]' \
@@ -28,10 +33,13 @@ _nullfetch() {
         '--list-logos[list available logos]' \
         '--list-fields[list available fields]' \
         '--list-image-modes[list image renderers]' \
+        '--list-presets[list presets]' \
+        '--doctor[print diagnostics]' \
         '--save-config[save current look as defaults]' \
         '--show-config[show saved defaults]' \
         '--reset-config[remove saved defaults]' \
         '--init-config[write example config]' \
+        '--gen-config[write example config]:file:_files' \
         '--set[change one config value]:key=value:' \
         '--config[alternate config file]:file:_files' \
         '--all[show every module]' \
@@ -39,10 +47,11 @@ _nullfetch() {
         '--bar-width[bar width]:columns:' \
         '--bar-style[bar style]:style:(blocks ascii arrows dots lines)' \
         '--format[output format]:format:(text json csv markdown oneline)' \
+        '--cache-ttl[cache TTL seconds]:seconds:' \
         '--no-cache[ignore cached values]' \
         '--no-network[disable network modules]' \
         '--timing[print collection time]' \
-        '(-o --only)'{-o,--only}'[show only these fields]:fields:('$fields')' \
+        '(-o --only)'{-o,--only}'[show only these fields]:fields:('"$fields"')' \
         '--json[print system info as JSON]'
 }
 

@@ -1,13 +1,14 @@
-.TH NULLFETCH 1 "2026-11-26" "nullfetch 3.0.0" "User Commands"
+.TH NULLFETCH 1 "2026-11-27" "nullfetch 3.1.0" "User Commands"
 .SH NAME
-nullfetch \- tiny system fetch for Linux with terminal images
+nullfetch \- fast system fetch tool written in Rust
 .SH SYNOPSIS
 .B nullfetch
 .RI [ options ]
 .SH DESCRIPTION
 .B nullfetch
-prints system information next to an ASCII logo or a terminal image. It uses
-only the Python standard library; external image converters are optional.
+prints system information next to an ASCII logo or terminal image.
+It is a single Rust binary with JSON/JSONC config, module objects, presets,
+and multiple output formats.
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -17,148 +18,171 @@ Show help and exit.
 Show version and exit.
 .TP
 .B \-\-no\-logo
-Hide the ASCII logo.
+Hide the logo.
 .TP
 .BR \-\-logo " " \fINAME\fR
-Show the given logo: \fIauto\fR, \fInone\fR, or a name from \fBlogos.py\fR.
+Logo name: \fIauto\fR, \fInone\fR, or a built-in logo name.
 .TP
 .BR \-\-logo\-file " " \fIFILE\fR
 Use a custom ASCII art file.
 .TP
+.BR \-\-logo\-color\-1 " " \fICOLOR\fR
+Primary logo color.
+.TP
+.BR \-\-logo\-color\-2 " " \fICOLOR\fR
+Secondary logo color.
+.TP
 .BR \-\-image " " \fIFILE\fR ", " \-\-image\-file " " \fIFILE\fR
-Show an image next to the system information.
+Show an image next to system information.
 .TP
 .BR \-\-image\-mode " " \fIMODE\fR
 Renderer: \fIauto\fR, \fIblocks\fR, \fIascii\fR, \fIkitty\fR, \fIiterm\fR,
-\fIchafa\fR, \fIviu\fR, \fIjp2\fR, \fIimg2txt\fR, \fItimg\fR or \fIsixel\fR.
+\fIchafa\fR, \fIviu\fR, \fIjp2\fR, \fIimg2txt\fR, \fItimg\fR, \fIsixel\fR.
 .TP
 .BR \-\-image\-width " " \fIN\fR ", " \-\-image\-height " " \fIN\fR
 Image size in terminal cells.
 .TP
-.BR \-\-image\-position " " \fIP\fR
-Place the image at \fIside\fR, \fItop\fR or \fIbottom\fR.
+.BR \-\-image\-position " " \fIPOS\fR
+\fIside\fR, \fItop\fR, or \fIbottom\fR.
 .TP
 .BR \-\-image\-bg " " \fICOLOR\fR
-Color behind transparent pixels.
+Background color behind transparent pixels.
 .TP
 .BR \-\-accent " " \fICOLOR\fR
-Accent color as a name, distribution name or \fB#rrggbb\fR.
+Accent color as name or \fB#rrggbb\fR.
 .TP
 .BR \-\-color " " \fIMODE\fR
-Color mode: \fIauto\fR, \fIalways\fR, or \fInever\fR.
-.TP
-.BR \-\-theme " " \fINAME\fR
-Visual theme: \fIdefault\fR, \fImono\fR, \fIlight\fR, \fIneon\fR, \fIdark\fR,
-\fInord\fR, \fIgruvbox\fR, \fIdracula\fR, \fItokyo\fR, \fIsolarized\fR or
-\fImatrix\fR.
-.TP
-.B \-\-compact
-Use a tighter visual layout.
-.TP
-.B \-\-all
-Show every available module.
-.TP
-.B \-\-list\-fields
-List module names and exit.
-.TP
-.B \-\-list\-image\-modes
-List image rendering modes and exit.
-.TP
-.BR \-\-separator " " \fITEXT\fR
-Text printed between a label and its value.
-.TP
-.BR \-\-bar\-width " " \fIN\fR
-Width of RAM, swap and disk bars.
-.TP
-.BR \-\-bar\-style " " \fISTYLE\fR
-\fIblocks\fR, \fIascii\fR, \fIarrows\fR, \fIdots\fR or \fIlines\fR.
-.TP
-.BR \-\-format " " \fIFORMAT\fR
-Output format: \fItext\fR, \fIjson\fR, \fIcsv\fR, \fImarkdown\fR or
-\fIoneline\fR.
-.TP
-.B \-\-no\-cache
-Ignore cached values and the image cache.
-.TP
-.BR \-\-cache\-ttl " " \fIN\fR
-Lifetime of cached slow values in seconds.
-.TP
-.B \-\-no\-network
-Skip network modules.
-.TP
-.B \-\-timing
-Print module collection time on stderr.
-.TP
-.B \-\-save\-config
-Save the selected appearance and modules as defaults.
-.TP
-.B \-\-show\-config
-Show saved defaults.
-.TP
-.B \-\-reset\-config
-Remove saved defaults.
-.TP
-.B \-\-init\-config
-Write an example configuration file.
-.TP
-.BR \-\-set " " \fIKEY=VALUE\fR
-Change one value in the saved configuration.
-.TP
-.BR \-\-config " " \fIFILE\fR
-Use an alternate configuration file.
+\fIauto\fR, \fIalways\fR, or \fInever\fR.
 .TP
 .B \-\-no\-color
 Disable colors.
 .TP
+.BR \-\-theme " " \fINAME\fR
+Visual theme: \fIdefault\fR, \fImono\fR, \fIlight\fR, \fIneon\fR, \fIdark\fR,
+\fInord\fR, \fIgruvbox\fR, \fIdracula\fR, \fItokyo\fR, \fIsolarized\fR, \fImatrix\fR.
+.TP
+.BR \-\-preset " " \fINAME\fR
+Preset module set: \fIminimal\fR, \fIfull\fR, \fIdev\fR, \fIserver\fR.
+.TP
+.B \-\-compact
+Use a tighter layout.
+.TP
+.B \-\-all
+Show every available module.
+.TP
+.BR \-o ", " \-\-only " " \fIFIELDS\fR
+Comma-separated fields/modules to display.
+.TP
+.BR \-\-format " " \fIFORMAT\fR
+\fItext\fR, \fIjson\fR, \fIcsv\fR, \fImarkdown\fR, \fIoneline\fR.
+.TP
+.B \-\-json
+Shortcut for \fB--format json\fR.
+.TP
+.B \-\-oneline
+Shortcut for \fB--format oneline\fR.
+.TP
+.BR \-\-separator " " \fITEXT\fR
+Text between label and value.
+.TP
+.BR \-\-bar\-width " " \fIN\fR
+Bar width for RAM/swap/disk.
+.TP
+.BR \-\-bar\-style " " \fISTYLE\fR
+\fIblocks\fR, \fIascii\fR, \fIarrows\fR, \fIdots\fR, \fIlines\fR.
+.TP
+.BR \-\-cache\-ttl " " \fISECONDS\fR
+Cache lifetime for slow modules.
+.TP
+.B \-\-no\-cache
+Ignore cached values.
+.TP
+.B \-\-no\-network
+Skip network/public_ip/local_ip modules.
+.TP
+.B \-\-timing
+Print collection timing to stderr.
+.TP
+.B \-\-doctor
+Print diagnostics.
+.TP
+.B \-\-list\-fields
+List available module fields.
+.TP
+.B \-\-list\-logos
+List built-in logos.
+.TP
+.B \-\-list\-image\-modes
+List image renderers.
+.TP
+.B \-\-list\-presets
+List presets.
+.TP
+.BR \-\-config " " \fIFILE\fR
+Use an alternate config file.
+.TP
+.B \-\-save\-config
+Save selected options as defaults.
+.TP
+.B \-\-show\-config
+Show saved config.
+.TP
+.B \-\-reset\-config
+Remove saved config.
+.TP
+.B \-\-init\-config
+Write an example config file.
+.TP
+.BR \-\-gen\-config " " [\fIFILE\fR]
+Write an example config file (alias of init-config).
+.TP
+.BR \-\-set " " \fIKEY=VALUE\fR
+Change one value in the saved config.
+.TP
 .B \-\-ascii
-Use ASCII-only bars, ellipsis and separators.
+Use ASCII-only bars/separators.
 .TP
 .BR \-\-width " " \fIN\fR
 Output width in columns.
+.SH CONFIG
+Default config path: \fB~/.config/nullfetch/config.json\fR (JSON/JSONC supported).
+Modules can be strings or objects:
+.PP
+.nf
+{
+  "modules": [
+    "os",
+    { "type": "cpu", "key": "CPU", "format": "{name} ({cores})", "keyColor": "#7aa2f7" },
+    "separator",
+    { "type": "custom", "format": "hello" }
+  ]
+}
+.fi
+.SH FILES
 .TP
-.B \-\-oneline
-Print one compact line for status bars.
+.I ~/.config/nullfetch/config.json
+Default configuration file.
 .TP
-.B \-\-list\-logos
-List available logo names and exit.
-.TP
-.BR \-o ", " \-\-only " " \fIFIELDS\fR
-Show only the given modules, comma separated.
-.TP
-.B \-\-json
-Print system information as JSON.
-.SH FIELDS
-Default: user, host, os, kernel, cpu, gpu, ram, disk.
-.br
-Extra: arch, uptime, boot_time, loadavg, cpu_cores, swap, disks, network,
-local_ip, public_ip, battery, temperature, resolution, shell, terminal, de, wm,
-packages, processes, init, locale, timezone, date, motherboard, bios, display,
-audio, bluetooth, power.
+.I ~/.cache/nullfetch/
+Cache directory for slow module values.
 .SH EXAMPLES
 .TP
-.B nullfetch \-\-only cpu,ram
-Show only the CPU and RAM lines.
+.B nullfetch --preset dev
+Use development preset.
 .TP
-.B nullfetch \-\-all
-Show every module.
+.B nullfetch --only cpu,ram,command:git:git\\ branch\\ --show-current
+Show selected fields including a command module.
 .TP
-.B nullfetch \-\-image ~/wallpaper.png \-\-image\-position top
-Show a PNG image above the information.
+.B nullfetch --gen-config ~/.config/nullfetch/config.jsonc
+Write a starter JSONC config.
+.SH EXIT STATUS
 .TP
-.B nullfetch \-\-format markdown \-\-only os,cpu,ram
-Print a Markdown table.
+.B 0
+Success.
 .TP
-.B nullfetch \-\-set theme=gruvbox
-Change the saved theme.
-.SH ENVIRONMENT
-.TP
-.B NO_COLOR
-Disable colors when set to a non-empty value.
-.TP
-.B XDG_CONFIG_HOME
-Directory containing \fInullfetch/config.json\fR.
-.TP
-.B XDG_CACHE_HOME
-Directory containing cached values and rendered images.
-.SH LICENSE
-MIT
+.B 2
+Invalid arguments or runtime error.
+.SH SEE ALSO
+.BR fastfetch (1)
+.SH AUTHOR
+pybindi <sungunboom@gmail.com>
