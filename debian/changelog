@@ -4,7 +4,7 @@ nullfetch (3.0.0) unstable; urgency=medium
   * Keep Python CLI as fallback and compatibility layer.
   * Add more modules and improve cross-platform support.
 
- -- pybindi <sungunboom@gmail.com>  Fri, 27 Nov 2026 15:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Fri, 27 Nov 2026 15:00:00 +0000
 
 nullfetch (2.1.0) unstable; urgency=medium
 
@@ -12,7 +12,7 @@ nullfetch (2.1.0) unstable; urgency=medium
   * Add loadavg, boot_time, and init modules.
   * Show slowest modules in --timing output.
 
- -- pybindi <sungunboom@gmail.com>  Fri, 27 Nov 2026 12:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Fri, 27 Nov 2026 12:00:00 +0000
 
 nullfetch (2.0.0) unstable; urgency=medium
 
@@ -22,7 +22,7 @@ nullfetch (2.0.0) unstable; urgency=medium
   * Collect modules in parallel and cache slow values.
   * Extend configuration with modules, separators, bars and image options.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 26 Nov 2026 12:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 26 Nov 2026 12:00:00 +0000
 
 nullfetch (1.9.0) unstable; urgency=medium
 
@@ -30,7 +30,7 @@ nullfetch (1.9.0) unstable; urgency=medium
   * Accept color names such as blue, orange, tux and distro names.
   * Add --show-config to print saved defaults.
 
- -- pybindi <sungunboom@gmail.com>  Wed, 25 Nov 2026 12:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Wed, 25 Nov 2026 12:00:00 +0000
 
 nullfetch (1.8.0) unstable; urgency=medium
 
@@ -38,7 +38,7 @@ nullfetch (1.8.0) unstable; urgency=medium
   * Add --save-config and --reset-config.
   * Store configuration atomically under XDG_CONFIG_HOME.
 
- -- pybindi <sungunboom@gmail.com>  Tue, 24 Nov 2026 12:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Tue, 24 Nov 2026 12:00:00 +0000
 
 nullfetch (1.7.0) unstable; urgency=medium
 
@@ -46,7 +46,7 @@ nullfetch (1.7.0) unstable; urgency=medium
   * Add compact output and safer custom logo file limits.
   * Detect GPUs through sysfs when lspci is unavailable.
 
- -- pybindi <sungunboom@gmail.com>  Sat, 14 Nov 2026 14:30:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Sat, 14 Nov 2026 14:30:00 +0000
 
 nullfetch (1.6.0) unstable; urgency=medium
 
@@ -55,7 +55,7 @@ nullfetch (1.6.0) unstable; urgency=medium
   * Add --list-logos and install shell completions.
   * Publish SHA256SUMS with Debian releases.
 
- -- pybindi <sungunboom@gmail.com>  Sat, 14 Nov 2026 12:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Sat, 14 Nov 2026 12:00:00 +0000
 
 nullfetch (1.5.0) unstable; urgency=medium
 
@@ -63,7 +63,7 @@ nullfetch (1.5.0) unstable; urgency=medium
   * Add logos for Fedora, openSUSE, Alpine, NixOS, Gentoo and Mint.
   * Add a logo gallery and coverage checks in CI.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 19:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 19:00:00 +0000
 
 nullfetch (1.4.0) unstable; urgency=medium
 
@@ -72,32 +72,32 @@ nullfetch (1.4.0) unstable; urgency=medium
   * Add shell completion and issue templates.
   * Add ruff to CI.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 18:30:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 18:30:00 +0000
 
 nullfetch (1.3.0) unstable; urgency=medium
 
   * Add bars and percentages for RAM and disk.
   * Add PyPI packaging.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 18:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 18:00:00 +0000
 
 nullfetch (1.2.3) unstable; urgency=medium
 
   * Remove the shell and terminal fields.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 17:40:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 17:40:00 +0000
 
 nullfetch (1.2.2) unstable; urgency=medium
 
   * Remove the uptime field.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 17:20:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 17:20:00 +0000
 
 nullfetch (1.2.1) unstable; urgency=medium
 
   * Remove the DE and packages fields.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 17:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 17:00:00 +0000
 
 nullfetch (1.2.0) unstable; urgency=medium
 
@@ -107,20 +107,20 @@ nullfetch (1.2.0) unstable; urgency=medium
   * Add --only, --json and --no-color options.
   * Add man page and test suite.
 
- -- pybindi <sungunboom@gmail.com>  Thu, 12 Nov 2026 10:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Thu, 12 Nov 2026 10:00:00 +0000
 
 nullfetch (1.1.0) unstable; urgency=medium
 
   * Add --version and --no-logo options.
   * Add banner and animated demo to README.
 
- -- pybindi <sungunboom@gmail.com>  Wed, 11 Nov 2026 12:10:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Wed, 11 Nov 2026 12:10:00 +0000
 
 nullfetch (1.0.0) unstable; urgency=medium
 
   * Initial release.
 
- -- pybindi <sungunboom@gmail.com>  Tue, 10 Nov 2026 19:30:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Tue, 10 Nov 2026 19:30:00 +0000
 nullfetch (1.6.0) unstable; urgency=medium
 
   * Show RAM and disk values with one decimal place.
@@ -128,4 +128,4 @@ nullfetch (1.6.0) unstable; urgency=medium
   * Add --list-logos and install shell completions.
   * Publish SHA256SUMS with Debian releases.
 
- -- pybindi <sungunboom@gmail.com>  Sat, 14 Nov 2026 12:00:00 +0000
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Sat, 14 Nov 2026 12:00:00 +0000

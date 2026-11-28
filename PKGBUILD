@@ -1,4 +1,4 @@
-# Maintainer: pybindi <sungunboom@gmail.com>
+# Maintainer: pybindi <322216534+pybindi@users.noreply.github.com>
 pkgname=nullfetch
 pkgver=3.1.0
 pkgrel=1

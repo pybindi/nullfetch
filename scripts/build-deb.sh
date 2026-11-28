@@ -24,7 +24,7 @@ Version: $version
 Section: utils
 Priority: optional
 Architecture: $arch
-Maintainer: pybindi <sungunboom@gmail.com>
+Maintainer: pybindi <322216534+pybindi@users.noreply.github.com>
 Description: fast system fetch tool
  A fast system information tool for Linux terminals, written in Rust.
 EOF
