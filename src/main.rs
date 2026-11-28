@@ -8,8 +8,6 @@ mod render;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -751,29 +749,23 @@ fn collect(
         return empty;
     }
 
+    // Static round-robin chunks avoid a shared queue and mutexes entirely:
+    // each worker owns its jobs and merges results once at the end.
     let worker_count = worker_count().min(jobs.len());
-    let data: Arc<Mutex<BTreeMap<String, modules::Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
-    let timings: Arc<Mutex<std::collections::HashMap<String, f64>>> =
-        Arc::new(Mutex::new(std::collections::HashMap::new()));
-    let (tx, rx) = mpsc::channel::<String>();
-    for job in jobs {
-        let _ = tx.send(job);
+    let mut parts = vec![Vec::new(); worker_count];
+    for (i, job) in jobs.into_iter().enumerate() {
+        parts[i % worker_count].push(job);
     }
-    drop(tx);
-    let rx = Arc::new(Mutex::new(rx));
 
     let mut handles = Vec::with_capacity(worker_count);
-    for _ in 0..worker_count {
-        let rx = rx.clone();
-        let data = data.clone();
-        let timings = timings.clone();
+    for part in parts {
+        if part.is_empty() {
+            continue;
+        }
         handles.push(thread::spawn(move || {
-            loop {
-                let f = {
-                    let guard = rx.lock().unwrap();
-                    guard.recv().ok()
-                };
-                let Some(f) = f else { break };
+            let mut local_data = BTreeMap::new();
+            let mut local_timings = std::collections::HashMap::new();
+            for f in part {
                 let t = Instant::now();
                 let ttl = if use_cache && (f.starts_with("command:") || is_slow(&f)) {
                     cache_ttl
@@ -794,21 +786,22 @@ fn collect(
                 } else {
                     modules::get(&f)
                 };
-                timings
-                    .lock()
-                    .unwrap()
-                    .insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
-                data.lock().unwrap().insert(f, v);
+                local_timings.insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
+                local_data.insert(f, v);
             }
+            (local_data, local_timings)
         }));
     }
+
+    let mut data = BTreeMap::new();
+    let mut timings = std::collections::HashMap::new();
     for h in handles {
-        let _ = h.join();
+        if let Ok((part_data, part_timings)) = h.join() {
+            data.extend(part_data);
+            timings.extend(part_timings);
+        }
     }
-    (
-        data.lock().unwrap().clone(),
-        timings.lock().unwrap().clone(),
-    )
+    (data, timings)
 }
 
 fn format_with_template(template: &str, kind: &str, v: &modules::Value) -> String {
