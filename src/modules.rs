@@ -182,6 +182,18 @@ fn cmd(prog: &str, args: &[&str]) -> String {
         })
         .unwrap_or_default()
 }
+
+fn has_program(prog: &str) -> bool {
+    if prog.contains('/') || prog.contains('\\') {
+        return Path::new(prog).is_file();
+    }
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names = [prog.to_string(), format!("{prog}.exe")];
+    std::env::split_paths(&paths).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+}
+
 pub fn get(field: &str) -> Value {
     if field.starts_with("command:") {
         return Value::Text(command_field(field));
@@ -1298,7 +1310,7 @@ fn temperature() -> String {
     "?".into()
 }
 #[derive(Default)]
-struct XrandrInfo {
+struct DisplayInfo {
     resolutions: Vec<String>,
     refresh: String,
     scale: String,
@@ -1331,8 +1343,8 @@ fn scale_from_line(line: &str) -> String {
     String::new()
 }
 
-fn parse_xrandr(out: &str) -> XrandrInfo {
-    let mut info = XrandrInfo::default();
+fn parse_xrandr(out: &str) -> DisplayInfo {
+    let mut info = DisplayInfo::default();
     let lines: Vec<&str> = out.lines().collect();
     for (i, line) in lines.iter().enumerate() {
         let t = line.trim();
@@ -1383,7 +1395,119 @@ fn parse_xrandr(out: &str) -> XrandrInfo {
     info
 }
 
-fn xrandr_info() -> Option<XrandrInfo> {
+fn parse_edid_refresh(edid: &[u8], wanted: &str) -> String {
+    if edid.len() < 128 {
+        return String::new();
+    }
+    let (want_w, want_h) = wanted
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u64>().ok()?, h.parse::<u64>().ok()?)))
+        .unwrap_or((0, 0));
+    let mut fallback = String::new();
+    for base in [54usize, 72, 90, 108] {
+        let d = &edid[base..base + 18];
+        if d[0] == 0 && d[1] == 0 {
+            continue;
+        }
+        let pixel_clock = u16::from_le_bytes([d[0], d[1]]) as f64 * 10_000.0;
+        let h_active = d[2] as u64 | (((d[4] >> 4) as u64) << 8);
+        let h_blank = d[3] as u64 | (((d[4] & 0x0f) as u64) << 8);
+        let v_active = d[5] as u64 | (((d[7] >> 4) as u64) << 8);
+        let v_blank = d[6] as u64 | (((d[7] & 0x0f) as u64) << 8);
+        let h_total = h_active + h_blank;
+        let v_total = v_active + v_blank;
+        if h_total == 0 || v_total == 0 {
+            continue;
+        }
+        let hz = pixel_clock / (h_total as f64 * v_total as f64);
+        if !(1.0..500.0).contains(&hz) {
+            continue;
+        }
+        let text = format!("{hz:.2}");
+        if want_w == h_active && want_h == v_active {
+            return text;
+        }
+        if fallback.is_empty() {
+            fallback = text;
+        }
+    }
+    fallback
+}
+
+fn sysfs_display_info() -> Option<DisplayInfo> {
+    let mut info = DisplayInfo::default();
+    let mut primary_enabled = false;
+    let rd = fs::read_dir("/sys/class/drm").ok()?;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.contains('-') {
+            continue;
+        }
+        let p = e.path();
+        if read(p.join("status")).trim() != "connected" {
+            continue;
+        }
+        let res = read(p.join("modes"))
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if res.is_empty() {
+            continue;
+        }
+        if !info.resolutions.contains(&res) {
+            info.resolutions.push(res.clone());
+        }
+        let edid = fs::read(p.join("edid")).unwrap_or_default();
+        let refresh = parse_edid_refresh(&edid, &res);
+        if !refresh.is_empty()
+            && (info.refresh.is_empty()
+                || refresh.parse::<f64>().unwrap_or(0.0)
+                    > info.refresh.parse::<f64>().unwrap_or(0.0))
+        {
+            info.refresh = refresh;
+        }
+        let enabled = read(p.join("enabled")).trim() == "enabled";
+        let connector = name
+            .split_once('-')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&name)
+            .to_string();
+        if info.primary.is_empty() || (enabled && !primary_enabled) {
+            info.primary = connector;
+            primary_enabled = enabled;
+        }
+    }
+    if info.resolutions.is_empty() {
+        None
+    } else {
+        Some(info)
+    }
+}
+
+fn display_info() -> Option<DisplayInfo> {
+    // Prefer kernel DRM data: it costs only a few file reads and also works on
+    // Wayland sessions where xrandr is unavailable. Fall back to xrandr only
+    // for non-DRM setups.
+    let Some(mut info) = sysfs_display_info() else {
+        return xrandr_info();
+    };
+    if info.scale.is_empty() {
+        let scale = first_nonempty(&[
+            std::env::var("GDK_SCALE").unwrap_or_default(),
+            std::env::var("QT_SCALE_FACTOR").unwrap_or_default(),
+        ]);
+        info.scale = if scale.is_empty() {
+            "1.00".into()
+        } else {
+            scale
+        };
+    }
+    Some(info)
+}
+
+fn xrandr_info() -> Option<DisplayInfo> {
     let out = cmd("xrandr", &["--verbose"]);
     if out.trim().is_empty() {
         None
@@ -1392,7 +1516,7 @@ fn xrandr_info() -> Option<XrandrInfo> {
     }
 }
 
-fn info_display_from_xrandr(xr: Option<&XrandrInfo>) -> Value {
+fn info_display_from_xrandr(xr: Option<&DisplayInfo>) -> Value {
     let mut res: Vec<String> = vec![];
     if cfg!(target_os = "linux") {
         if let Some(x) = xr {
@@ -1541,13 +1665,17 @@ fn info_packages() -> Value {
                 managers.push(("dpkg".into(), n));
             }
         }
-        for (name, cmdline) in [
-            ("rpm", "rpm -qa 2>/dev/null | wc -l"),
-            ("xbps", "xbps-query -l 2>/dev/null | wc -l"),
-            ("apk", "apk info 2>/dev/null | wc -l"),
-            ("flatpak", "flatpak list 2>/dev/null | wc -l"),
-            ("snap", "snap list 2>/dev/null | tail -n +2 | wc -l"),
+        for (name, prog, cmdline) in [
+            ("rpm", "rpm", "rpm -qa 2>/dev/null | wc -l"),
+            ("xbps", "xbps-query", "xbps-query -l 2>/dev/null | wc -l"),
+            ("apk", "apk", "apk info 2>/dev/null | wc -l"),
+            ("flatpak", "flatpak", "flatpak list 2>/dev/null | wc -l"),
+            ("snap", "snap", "snap list 2>/dev/null | tail -n +2 | wc -l"),
         ] {
+            // Skipping absent managers avoids a shell spawn for each one.
+            if !has_program(prog) {
+                continue;
+            }
             let out = cmd("sh", &["-c", cmdline]);
             if let Ok(n) = out.trim().parse::<i64>()
                 && n > 0
@@ -1556,7 +1684,7 @@ fn info_packages() -> Value {
             }
         }
     }
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && has_program("brew") {
         let b = cmd("sh", &["-c", "brew list --formula 2>/dev/null | wc -l"]);
         if let Ok(n) = b.trim().parse::<i64>()
             && n > 0
@@ -1985,6 +2113,23 @@ fn first_nonempty(vals: &[String]) -> String {
         .cloned()
         .unwrap_or_default()
 }
+
+// Like `first_nonempty`, but stops evaluating as soon as a value is found.
+// This keeps expensive fallbacks such as `gsettings` off the hot path.
+macro_rules! first_nonempty_lazy {
+    ($($value:expr),+ $(,)?) => {{
+        let mut result = String::new();
+        $(
+            if result.is_empty() {
+                let value: String = $value;
+                if !value.trim().is_empty() && value != "?" {
+                    result = value;
+                }
+            }
+        )+
+        result
+    }};
+}
 fn clean_version(s: &str) -> String {
     for tok in s.split_whitespace() {
         let t = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
@@ -1994,6 +2139,54 @@ fn clean_version(s: &str) -> String {
         }
     }
     String::new()
+}
+
+fn version_from_pacman_desc(desc: &str) -> String {
+    let mut lines = desc.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != "%VERSION%" {
+            continue;
+        }
+        if let Some(value) = lines.by_ref().next() {
+            let value = value.trim();
+            if !value.is_empty() {
+                return clean_version(value);
+            }
+        }
+    }
+    String::new()
+}
+
+fn arch_pkg_version(pkg: &str) -> String {
+    let Ok(rd) = fs::read_dir("/var/lib/pacman/local") else {
+        return String::new();
+    };
+    let pkg = pkg.to_ascii_lowercase();
+    let prefix = format!("{pkg}-");
+    let mut fallback = String::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        if name != pkg && !name.starts_with(&prefix) {
+            continue;
+        }
+        let version = version_from_pacman_desc(&read(e.path().join("desc")));
+        if name == pkg {
+            return version;
+        }
+        if fallback.is_empty() {
+            fallback = version;
+        }
+    }
+    fallback
+}
+
+fn desktop_version(pkg: &str, prog: &str, args: &[&str]) -> String {
+    let version = arch_pkg_version(pkg);
+    if version.is_empty() && has_program(prog) {
+        clean_version(&cmd(prog, args))
+    } else {
+        version
+    }
 }
 
 fn cpu_temp_linux() -> String {
@@ -2172,6 +2365,7 @@ fn deep_gpu() -> Value {
     let base = info_gpu();
     let mut extra: Vec<(&str, String)> = vec![];
     if cfg!(target_os = "linux") {
+        let mut nvidia_gpu = false;
         if let Ok(rd) = fs::read_dir("/sys/class/drm") {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
@@ -2188,6 +2382,9 @@ fn deep_gpu() -> Value {
                     .ok()
                     .and_then(|p| p.file_name().map(|x| x.to_string_lossy().to_string()))
                     .unwrap_or_default();
+                nvidia_gpu = nvidia_gpu
+                    || driver == "nvidia"
+                    || vendor.trim_start_matches("0x").eq_ignore_ascii_case("10de");
                 let name = pci_lookup(&vendor, &device).unwrap_or_default();
                 let text = match &base {
                     Value::Info { text, .. } => text.clone(),
@@ -2214,7 +2411,7 @@ fn deep_gpu() -> Value {
                 break;
             }
         }
-        if extra.iter().all(|(k, _)| *k != "vram_mb") {
+        if nvidia_gpu && has_program("nvidia-smi") && extra.iter().all(|(k, _)| *k != "vram_mb") {
             let v = cmd(
                 "nvidia-smi",
                 &["--query-gpu=memory.total", "--format=csv,noheader,nounits"],
@@ -2480,7 +2677,7 @@ fn info_disks() -> Value {
 }
 
 fn deep_display() -> Value {
-    let xr = xrandr_info();
+    let xr = display_info();
     let base = info_display_from_xrandr(xr.as_ref());
     let mut extra = vec![];
     if cfg!(target_os = "linux")
@@ -2764,7 +2961,8 @@ fn deep_battery() -> Value {
 }
 
 fn deep_de() -> Value {
-    let base = info_simple("de", de());
+    let desktop = de();
+    let base = info_simple("de", desktop.clone());
     let mut extra = vec![];
     let session = first_nonempty(&[
         std::env::var("XDG_SESSION_TYPE").unwrap_or_default(),
@@ -2773,22 +2971,18 @@ fn deep_de() -> Value {
     if !session.is_empty() {
         extra.push(("session", session));
     }
-    let d = de().to_lowercase();
-    if d.contains("gnome") {
-        let v = clean_version(&cmd("gnome-shell", &["--version"]));
-        if !v.is_empty() {
-            extra.push(("version", v));
-        }
+    let d = desktop.to_lowercase();
+    let version = if d.contains("gnome") {
+        desktop_version("gnome-shell", "gnome-shell", &["--version"])
     } else if d.contains("kde") || d.contains("plasma") {
-        let v = clean_version(&cmd("plasmashell", &["--version"]));
-        if !v.is_empty() {
-            extra.push(("version", v));
-        }
+        desktop_version("plasma-workspace", "plasmashell", &["--version"])
     } else if d.contains("xfce") {
-        let v = clean_version(&cmd("xfce4-session", &["--version"]));
-        if !v.is_empty() {
-            extra.push(("version", v));
-        }
+        desktop_version("xfce4-session", "xfce4-session", &["--version"])
+    } else {
+        String::new()
+    };
+    if !version.is_empty() {
+        extra.push(("version", version));
     }
     with_fields(base, &extra)
 }
@@ -2846,49 +3040,52 @@ fn ini_value(paths: &[&str], key: &str) -> String {
     String::new()
 }
 fn gsettings(schema: &str, key: &str) -> String {
+    if !has_program("gsettings") {
+        return String::new();
+    }
     let out = cmd("gsettings", &["get", schema, key]);
     unquote(&out)
 }
 
 fn gtk_theme_name() -> String {
-    first_nonempty(&[
+    first_nonempty_lazy!(
         std::env::var("GTK_THEME").unwrap_or_default(),
         ini_value(
             &["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"],
             "gtk-theme-name",
         ),
         gsettings("org.gnome.desktop.interface", "gtk-theme"),
-    ])
+    )
 }
 fn icon_theme_name() -> String {
-    first_nonempty(&[
+    first_nonempty_lazy!(
         std::env::var("ICON_THEME").unwrap_or_default(),
         ini_value(
             &["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"],
             "gtk-icon-theme-name",
         ),
         gsettings("org.gnome.desktop.interface", "icon-theme"),
-    ])
+    )
 }
 fn cursor_theme_name() -> String {
-    first_nonempty(&[
+    first_nonempty_lazy!(
         std::env::var("XCURSOR_THEME").unwrap_or_default(),
         ini_value(
             &["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"],
             "gtk-cursor-theme-name",
         ),
         gsettings("org.gnome.desktop.interface", "cursor-theme"),
-    ])
+    )
 }
 fn font_name() -> String {
-    first_nonempty(&[
+    first_nonempty_lazy!(
         ini_value(
             &["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"],
             "gtk-font-name",
         ),
         gsettings("org.gnome.desktop.interface", "font-name"),
         ini_value(&["qt5ct/qt5ct.conf", "qt6ct/qt6ct.conf"], "font"),
-    ])
+    )
 }
 fn wm_theme_name() -> String {
     let kde = ini_value(&["kdeglobals"], "Theme");
@@ -2908,13 +3105,13 @@ fn wm_theme_name() -> String {
             })
             .unwrap_or_default()
     };
-    first_nonempty(&[
+    first_nonempty_lazy!(
         std::env::var("GTK_THEME").unwrap_or_default(),
         kde,
         xfce,
         gsettings("org.gnome.desktop.wm.preferences", "theme"),
         gtk_theme_name(),
-    ])
+    )
 }
 
 fn info_theme() -> Value {
@@ -2930,14 +3127,14 @@ fn info_theme() -> Value {
     if !name.is_empty() {
         f.insert("name".into(), name.clone());
     }
-    let explicit = first_nonempty(&[
+    let explicit = first_nonempty_lazy!(
         std::env::var("GTK_THEME").unwrap_or_default(),
         ini_value(
             &["gtk-3.0/settings.ini"],
             "gtk-application-prefer-dark-theme",
         ),
         gsettings("org.gnome.desktop.interface", "color-scheme"),
-    ]);
+    );
     let combined = format!("{explicit} {name}").to_lowercase();
     let variant =
         if combined.contains("dark") || combined.contains("black") || combined.contains("true") {
@@ -2962,7 +3159,7 @@ fn info_wm_theme() -> Value {
 }
 
 fn terminal_font_name() -> String {
-    first_nonempty(&[
+    first_nonempty_lazy!(
         std::env::var("TERMINAL_FONT").unwrap_or_default(),
         ini_value(&["gnome-terminal/../gnome-terminal/settings.ini"], "font"),
         gsettings(
@@ -2970,7 +3167,7 @@ fn terminal_font_name() -> String {
             "font",
         ),
         ini_value(&["konsole/konsole.conf"], "Font"),
-    ])
+    )
 }
 fn deep_terminal() -> Value {
     let base = info_terminal();
@@ -2985,6 +3182,7 @@ fn deep_terminal() -> Value {
 #[cfg(test)]
 mod deep_tests {
     use super::*;
+    use std::cell::Cell;
     #[test]
     fn with_fields_keeps_text_and_adds_fields() {
         let v = Value::Text("base".into());
@@ -3017,6 +3215,22 @@ mod deep_tests {
         assert_eq!(clean_version(s), "4.20.4");
     }
     #[test]
+    fn pacman_desc_version_is_read_without_spawning() {
+        let desc = "%NAME%\nxfce4-session\n\n%VERSION%\n4.20.4-1\n\n%BASE%\nxfce4-session\n";
+        assert_eq!(version_from_pacman_desc(desc), "4.20.4-1");
+        assert_eq!(version_from_pacman_desc("%NAME%\nxfce4-session\n"), "");
+    }
+    #[test]
+    fn lazy_first_nonempty_skips_later_calls() {
+        let calls = Cell::new(0);
+        let value = first_nonempty_lazy!(String::new(), "fallback".to_string(), {
+            calls.set(calls.get() + 1);
+            "never".to_string()
+        },);
+        assert_eq!(value, "fallback");
+        assert_eq!(calls.get(), 0);
+    }
+    #[test]
     fn xrandr_parsers_handle_markers() {
         let out = "Screen 0: minimum 320 x 200, current 1366 x 768\n\
                    eDP-1 connected 1366x768+0+0 (normal left inverted right x axis y axis)\n\
@@ -3041,6 +3255,23 @@ mod deep_tests {
         assert_eq!(x3.resolutions, vec!["1366x768"]);
         assert_eq!(x3.refresh, "60.03");
         assert_eq!(x3.scale, "1.00");
+    }
+    #[test]
+    fn edid_refresh_matches_requested_mode() {
+        let mut edid = vec![0u8; 128];
+        // 640x480 @ ~60 Hz: pixel clock 1952 * 10 kHz, totals 656 x 496.
+        let d = &mut edid[54..72];
+        d[0] = 0xa0;
+        d[1] = 0x07;
+        d[2] = 0x80;
+        d[3] = 0x10;
+        d[4] = 0x20;
+        d[5] = 0xe0;
+        d[6] = 0x10;
+        d[7] = 0x10;
+        assert_eq!(parse_edid_refresh(&edid, "640x480"), "59.99");
+        assert_eq!(parse_edid_refresh(&edid, "1920x1080"), "59.99");
+        assert_eq!(parse_edid_refresh(&[], "640x480"), "");
     }
     #[test]
     fn gpu_kind_heuristics() {

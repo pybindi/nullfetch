@@ -722,7 +722,9 @@ fn worker_count() -> usize {
     let cpu = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
-    cpu.clamp(2, 8)
+    // Mostly file reads and short process spawns: roughly 3/4 of logical CPUs
+    // avoids oversubscribing while still overlapping slow modules.
+    ((cpu * 3) / 4).clamp(2, 6)
 }
 
 fn collect(
