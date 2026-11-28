@@ -8,6 +8,7 @@ mod render;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -717,6 +718,13 @@ fn cache_name_for(field: &str) -> String {
     }
 }
 
+fn worker_count() -> usize {
+    let cpu = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    cpu.clamp(2, 8)
+}
+
 fn collect(
     specs: &[ModuleSpec],
     cache_ttl: i64,
@@ -725,51 +733,71 @@ fn collect(
     BTreeMap<String, modules::Value>,
     std::collections::HashMap<String, f64>,
 ) {
-    let data: Arc<Mutex<BTreeMap<String, modules::Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
-    let timings: Arc<Mutex<std::collections::HashMap<String, f64>>> =
-        Arc::new(Mutex::new(std::collections::HashMap::new()));
-    let mut handles = vec![];
+    let mut jobs = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for spec in specs.iter().cloned() {
+    for spec in specs {
         let f = spec.kind.clone();
         if matches!(f.as_str(), "break" | "separator" | "custom") {
             continue;
         }
-        if !seen.insert(f.clone()) {
-            continue;
+        if seen.insert(f.clone()) {
+            jobs.push(f);
         }
+    }
+    let empty = (BTreeMap::new(), std::collections::HashMap::new());
+    if jobs.is_empty() {
+        return empty;
+    }
+
+    let worker_count = worker_count().min(jobs.len());
+    let data: Arc<Mutex<BTreeMap<String, modules::Value>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    let timings: Arc<Mutex<std::collections::HashMap<String, f64>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let (tx, rx) = mpsc::channel::<String>();
+    for job in jobs {
+        let _ = tx.send(job);
+    }
+    drop(tx);
+    let rx = Arc::new(Mutex::new(rx));
+
+    let mut handles = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        let rx = rx.clone();
         let data = data.clone();
         let timings = timings.clone();
         handles.push(thread::spawn(move || {
-            let t = Instant::now();
-            let ttl = if use_cache {
-                if f.starts_with("command:") || is_slow(&f) {
+            loop {
+                let f = {
+                    let guard = rx.lock().unwrap();
+                    guard.recv().ok()
+                };
+                let Some(f) = f else { break };
+                let t = Instant::now();
+                let ttl = if use_cache && (f.starts_with("command:") || is_slow(&f)) {
                     cache_ttl
                 } else {
                     0
-                }
-            } else {
-                0
-            };
-            let cname = cache_name_for(&f);
-            let v = if ttl > 0 {
-                if let Some(cached) = cache::read(&cname, ttl) {
-                    modules::value_from_json(&cached)
-                } else {
-                    let got = modules::get(&f);
-                    if !matches!(got, modules::Value::None) {
-                        cache::write(&cname, &modules::value_to_json(&got));
+                };
+                let cname = cache_name_for(&f);
+                let v = if ttl > 0 {
+                    if let Some(cached) = cache::read(&cname, ttl) {
+                        modules::value_from_json(&cached)
+                    } else {
+                        let got = modules::get(&f);
+                        if !matches!(got, modules::Value::None) {
+                            cache::write(&cname, &modules::value_to_json(&got));
+                        }
+                        got
                     }
-                    got
-                }
-            } else {
-                modules::get(&f)
-            };
-            timings
-                .lock()
-                .unwrap()
-                .insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
-            data.lock().unwrap().insert(f, v);
+                } else {
+                    modules::get(&f)
+                };
+                timings
+                    .lock()
+                    .unwrap()
+                    .insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
+                data.lock().unwrap().insert(f, v);
+            }
         }));
     }
     for h in handles {

@@ -215,7 +215,10 @@ Modes: `auto blocks ascii kitty iterm chafa viu jp2 img2txt timg sixel` (externa
 cargo build --release
 cargo test
 python3 -m pytest -q --ignore=nullfetch --ignore=target
+python3 scripts/bench.py --runs 15
 ```
+
+`scripts/bench.py` reports median/min startup time for the default view, compact JSON, and the full warm-cache view. Use `--fastfetch` to include a local `fastfetch` comparison when it is installed.
 
 ## License
 

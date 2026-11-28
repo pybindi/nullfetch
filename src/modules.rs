@@ -1,5 +1,6 @@
 use serde_json::{Value as J, json};
 use std::fs;
+use std::net::UdpSocket;
 use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1152,6 +1153,17 @@ fn default_iface() -> Option<String> {
     None
 }
 fn local_ip() -> String {
+    // UDP connect only selects a route; it does not send a packet and needs no
+    // external process. It also works on macOS and Windows.
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0")
+        && sock.connect("1.1.1.1:80").is_ok()
+        && let Ok(addr) = sock.local_addr()
+    {
+        let ip = addr.ip().to_string();
+        if !ip.is_empty() && ip != "0.0.0.0" {
+            return ip;
+        }
+    }
     if cfg!(target_os = "linux") {
         let out = cmd("ip", &["-4", "route", "get", "1.1.1.1"]);
         for tok in out.split_whitespace().collect::<Vec<_>>().windows(2) {
@@ -1185,9 +1197,13 @@ fn public_ip() -> String {
     for (prog, args) in [
         (
             "curl",
-            vec!["-fsS", "--max-time", "2", "https://ifconfig.me"],
+            vec!["-fsS", "--max-time", "1", "https://icanhazip.com"],
         ),
-        ("wget", vec!["-qO-", "--timeout=2", "https://ifconfig.me"]),
+        (
+            "curl",
+            vec!["-fsS", "--max-time", "1", "https://api.ipify.org"],
+        ),
+        ("wget", vec!["-qO-", "--timeout=1", "https://icanhazip.com"]),
     ] {
         let out = cmd(prog, &args);
         let t = out.trim().to_string();
@@ -1281,21 +1297,106 @@ fn temperature() -> String {
     }
     "?".into()
 }
-fn info_display() -> Value {
+#[derive(Default)]
+struct XrandrInfo {
+    resolutions: Vec<String>,
+    refresh: String,
+    scale: String,
+    primary: String,
+}
+
+fn refresh_from_line(line: &str) -> String {
+    if !line.contains('*') {
+        return String::new();
+    }
+    for tok in line.split_whitespace() {
+        let t = tok.trim_matches(|c| c == '*' || c == '+');
+        if let Ok(hz) = t.parse::<f64>()
+            && hz > 1.0
+        {
+            return format!("{hz:.2}");
+        }
+    }
+    String::new()
+}
+
+fn scale_from_line(line: &str) -> String {
+    if let Some(v) = line.trim().strip_prefix("Transform:")
+        && let Some(first) = v.split_whitespace().next()
+        && let Ok(n) = first.parse::<f64>()
+        && n > 0.0
+    {
+        return format!("{n:.2}");
+    }
+    String::new()
+}
+
+fn parse_xrandr(out: &str) -> XrandrInfo {
+    let mut info = XrandrInfo::default();
+    let lines: Vec<&str> = out.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        let toks: Vec<&str> = t.split_whitespace().collect();
+        if toks.len() >= 3
+            && toks[1] == "connected"
+            && let Some(tok) = toks
+                .iter()
+                .skip(2)
+                .find(|x| x.chars().next().is_some_and(|c| c.is_ascii_digit()) && x.contains('x'))
+        {
+            let res = tok.split('+').next().unwrap_or(tok).to_string();
+            if !res.is_empty() && !info.resolutions.contains(&res) {
+                info.resolutions.push(res);
+            }
+            if info.primary.is_empty() || toks.contains(&"primary") {
+                info.primary = toks[0].to_string();
+            }
+        }
+        if info.refresh.is_empty() {
+            info.refresh = refresh_from_line(t);
+            // `xrandr --verbose` marks the active mode with `*current` and
+            // reports its refresh rate on a following `clock ...Hz` line.
+            if info.refresh.is_empty() && t.contains("*current") {
+                for follow in lines.iter().skip(i + 1).take(4) {
+                    for tok in follow.split_whitespace() {
+                        if tok.ends_with("KHz") {
+                            continue;
+                        }
+                        if let Some(v) = tok.strip_suffix("Hz")
+                            && let Ok(hz) = v.parse::<f64>()
+                            && hz > 1.0
+                        {
+                            info.refresh = format!("{hz:.2}");
+                            break;
+                        }
+                    }
+                    if !info.refresh.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        if info.scale.is_empty() {
+            info.scale = scale_from_line(t);
+        }
+    }
+    info
+}
+
+fn xrandr_info() -> Option<XrandrInfo> {
+    let out = cmd("xrandr", &["--verbose"]);
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(parse_xrandr(&out))
+    }
+}
+
+fn info_display_from_xrandr(xr: Option<&XrandrInfo>) -> Value {
     let mut res: Vec<String> = vec![];
     if cfg!(target_os = "linux") {
-        let out = cmd(
-            "sh",
-            &[
-                "-c",
-                "xrandr --current 2>/dev/null | awk '/ connected/{if($3~/^[0-9]+x[0-9]+/){split($3,a,\"+\"); print a[1]} else if($4~/^[0-9]+x[0-9]+/){split($4,a,\"+\"); print a[1]}} /\\*/{print $1}'",
-            ],
-        );
-        for line in out.lines() {
-            let l = line.trim();
-            if !l.is_empty() && !res.contains(&l.to_string()) {
-                res.push(l.to_string());
-            }
+        if let Some(x) = xr {
+            res = x.resolutions.clone();
         }
         if res.is_empty()
             && let Ok(entries) = fs::read_dir("/sys/class/drm")
@@ -1306,7 +1407,7 @@ fn info_display() -> Value {
                     && let Some(line) = ms.lines().next()
                 {
                     let l = line.trim();
-                    if !l.is_empty() && !res.contains(&l.to_string()) {
+                    if !l.is_empty() && !res.iter().any(|v| v == l) {
                         res.push(l.to_string());
                     }
                 }
@@ -1349,6 +1450,7 @@ fn info_display() -> Value {
     f.insert("count".into(), res.len().to_string());
     Value::Info { text, fields: f }
 }
+
 fn info_shell() -> Value {
     let path = std::env::var("SHELL")
         .or_else(|_| std::env::var("COMSPEC"))
@@ -2377,71 +2479,21 @@ fn info_disks() -> Value {
     with_fields(info_simple("disks", text), &extra)
 }
 
-fn refresh_from_xrandr_text(out: &str) -> String {
-    for line in out.lines() {
-        if line.contains('*') {
-            for tok in line.split_whitespace() {
-                let t = tok.trim_matches(|c| c == '*' || c == '+');
-                if let Ok(hz) = t.parse::<f64>()
-                    && hz > 1.0
-                {
-                    return format!("{hz:.2}");
-                }
-            }
-        }
-    }
-    String::new()
-}
-fn refresh_from_xrandr() -> String {
-    refresh_from_xrandr_text(&cmd("xrandr", &["--current"]))
-}
-fn scale_from_xrandr() -> String {
-    let out = cmd("xrandr", &["--verbose"]);
-    for line in out.lines() {
-        if let Some(v) = line.trim().strip_prefix("Transform:")
-            && let Some(first) = v.split_whitespace().next()
-            && let Ok(n) = first.parse::<f64>()
-            && n > 0.0
-        {
-            return format!("{n:.2}");
-        }
-    }
-    String::new()
-}
-fn primary_from_xrandr_text(out: &str) -> String {
-    let mut fallback = String::new();
-    for line in out.lines() {
-        let first = line.split_whitespace().next().unwrap_or("");
-        if first.is_empty() {
-            continue;
-        }
-        if !first.starts_with("Screen") {
-            if fallback.is_empty() {
-                fallback = first.to_string();
-            }
-            if line.contains(" primary") {
-                return first.to_string();
-            }
-        }
-    }
-    fallback
-}
-
 fn deep_display() -> Value {
-    let base = info_display();
+    let xr = xrandr_info();
+    let base = info_display_from_xrandr(xr.as_ref());
     let mut extra = vec![];
-    if cfg!(target_os = "linux") {
-        let r = refresh_from_xrandr();
-        if !r.is_empty() {
-            extra.push(("refresh_hz", r));
+    if cfg!(target_os = "linux")
+        && let Some(x) = xr
+    {
+        if !x.refresh.is_empty() {
+            extra.push(("refresh_hz", x.refresh));
         }
-        let s = scale_from_xrandr();
-        if !s.is_empty() {
-            extra.push(("scale", s));
+        if !x.scale.is_empty() {
+            extra.push(("scale", x.scale));
         }
-        let primary = primary_from_xrandr_text(&cmd("xrandr", &["--current"]));
-        if !primary.is_empty() {
-            extra.push(("primary", primary));
+        if !x.primary.is_empty() {
+            extra.push(("primary", x.primary));
         }
     }
     if cfg!(target_os = "macos") {
@@ -2465,13 +2517,13 @@ fn deep_display() -> Value {
                 "$d=Get-CimInstance Win32_VideoController|select -First 1; \"$($d.CurrentRefreshRate)|$($d.Name)\"",
             ],
         );
-        let p: Vec<&str> = out.split('|').collect();
-        if let Some(v) = p.first()
+        let vals: Vec<&str> = out.split('|').collect();
+        if let Some(v) = vals.first()
             && *v != "0"
         {
             extra.push(("refresh_hz", v.to_string()));
         }
-        if let Some(v) = p.get(1) {
+        if let Some(v) = vals.get(1) {
             extra.push(("device", v.to_string()));
         }
     }
@@ -2967,14 +3019,28 @@ mod deep_tests {
     #[test]
     fn xrandr_parsers_handle_markers() {
         let out = "Screen 0: minimum 320 x 200, current 1366 x 768\n\
-                   eDP-1 connected 1366x768+0+0\n\
+                   eDP-1 connected 1366x768+0+0 (normal left inverted right x axis y axis)\n\
                    1366x768      60.03*+\n\
-                   1280x720      60.00\n";
-        assert_eq!(refresh_from_xrandr_text(out), "60.03");
-        assert_eq!(primary_from_xrandr_text(out), "eDP-1");
+                   1280x720      60.00\n\
+                   \tTransform:  1.000000 0.000000 0.000000\n";
+        let x = parse_xrandr(out);
+        assert_eq!(x.resolutions, vec!["1366x768"]);
+        assert_eq!(x.refresh, "60.03");
+        assert_eq!(x.scale, "1.00");
+        assert_eq!(x.primary, "eDP-1");
         let out2 = "eDP-1 connected primary 1920x1080+0+0\n   1920x1080 144.00* \n";
-        assert_eq!(primary_from_xrandr_text(out2), "eDP-1");
-        assert_eq!(refresh_from_xrandr_text(out2), "144.00");
+        let x2 = parse_xrandr(out2);
+        assert_eq!(x2.primary, "eDP-1");
+        assert_eq!(x2.refresh, "144.00");
+        let verbose = "eDP-1 connected 1366x768+0+0 (0x47) normal\n\
+                       \tTransform:  1.000000 0.000000 0.000000\n\
+                       1366x768 (0x47) 78.000MHz +HSync -VSync *current +preferred\n\
+                       \th: width 1366 start 1414 end 1446 total 1612 clock 48.39KHz\n\
+                       \tv: height 768 start 770 end 775 total 806 clock 60.03Hz\n";
+        let x3 = parse_xrandr(verbose);
+        assert_eq!(x3.resolutions, vec!["1366x768"]);
+        assert_eq!(x3.refresh, "60.03");
+        assert_eq!(x3.scale, "1.00");
     }
     #[test]
     fn gpu_kind_heuristics() {
