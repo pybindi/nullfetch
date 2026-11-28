@@ -144,6 +144,12 @@ Use ASCII-only bars/separators.
 .TP
 .BR \-\-width " " \fIN\fR
 Output width in columns.
+.SH MODULES
+Default: \fBuser host os kernel cpu gpu ram disk\fR.
+.PP
+Extra: \fBarch uptime boot_time loadavg cpu_cores swap disks network local_ip public_ip battery temperature resolution shell terminal de wm wm_theme theme icons font cursor packages processes init locale timezone date motherboard bios display audio bluetooth power\fR.
+.PP
+Rich modules (for example \fBcpu\fR, \fBgpu\fR, \fBram\fR, \fBdisk\fR, \fBdisplay\fR, \fBnetwork\fR, \fBbattery\fR, \fBtheme\fR) expose named fields in JSON output and in module \fBformat\fR templates, such as \fB{vendor}\fR, \fB{cores}\fR, \fB{refresh_hz}\fR, or \fB{health}\fR. Availability depends on the platform.
 .SH CONFIG
 Default config path: \fB~/.config/nullfetch/config.json\fR (JSON/JSONC supported).
 Modules can be strings or objects:

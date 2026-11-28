@@ -166,21 +166,45 @@
             ],
             "properties": {
               "type": {
-                "type": "string"
+                "type": "string",
+                "description": "Module key from --list-fields, a layout module, custom, or command:<name>:<command>.",
+                "examples": [
+                  "user",
+                  "cpu",
+                  "gpu",
+                  "ram",
+                  "disk",
+                  "display",
+                  "battery",
+                  "theme",
+                  "icons",
+                  "font",
+                  "cursor",
+                  "wm_theme",
+                  "separator",
+                  "break",
+                  "custom",
+                  "command:git:git branch --show-current"
+                ]
               },
               "key": {
-                "type": "string"
+                "type": "string",
+                "description": "Override the label shown before the value."
               },
               "format": {
-                "type": "string"
+                "type": "string",
+                "description": "Template. {value}/{text} are the display text; rich modules also expose fields such as {vendor}, {cores}, {refresh_hz}, {health}."
               },
               "keyColor": {
-                "type": "string"
+                "type": "string",
+                "description": "Label color as a hex value, #rgb/#rrggbb, or a named color."
               },
               "key_color": {
-                "type": "string"
+                "type": "string",
+                "description": "Snake_case alias for keyColor."
               }
-            }
+            },
+            "description": "Built-in module (for example cpu, gpu, ram, display, theme) or command:<name>:<command>."
           }
         ]
       }

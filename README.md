@@ -142,7 +142,35 @@ nullfetch --only os,command:git:git\ branch\ --show-current
 
 **Default:** `user host os kernel cpu gpu ram disk`
 
-**Extra:** `arch uptime boot_time loadavg cpu_cores swap disks network local_ip public_ip battery temperature resolution shell terminal de wm packages processes init locale timezone date motherboard bios display audio bluetooth power`
+**Extra:** `arch uptime boot_time loadavg cpu_cores swap disks network local_ip public_ip battery temperature resolution shell terminal de wm wm_theme theme icons font cursor packages processes init locale timezone date motherboard bios display audio bluetooth power`
+
+Modules with rich structured data expose extra fields in `--format json` and in `format` templates. Availability depends on the OS and hardware; unsupported values are omitted rather than guessed.
+
+| Module | Notable fields |
+| --- | --- |
+| `cpu` | `vendor`, `family`, `model`, `stepping`, `cache`, `cores`, `physical_cores`, `freq_ghz`, `freq_max_ghz`, `load`, `temp_c` |
+| `gpu` | `count`, `vendor_id`, `device_id`, `driver`, `type`, `vram_mb`, `primary` |
+| `ram` | `used`, `total`, `percent`, `free`, `buffers`, `cached`, `reclaimable`, `swap_total`, `swap_free`, `committed` |
+| `disk` / `disks` | `mount`, `source`, `fs`, `options`, `read_only`, `count`, `mounts` |
+| `display` | `resolution`, `count`, `refresh_hz`, `scale`, `primary` |
+| `network` | `interface`, `ip`, `mac`, `speed_mbps`, `rx_bytes`, `tx_bytes`, `gateway`, `dns` |
+| `battery` | `percent`, `status`, `health`, `cycles`, `energy_full_wh`, `energy_now_wh`, `time_to_empty_min`, `voltage` |
+| `de` / `wm` | `session`, `version`, `protocol`, `detected` |
+| `theme` / `icons` / `font` / `cursor` / `wm_theme` | `gtk`, `variant`, `name` |
+
+Example:
+
+```jsonc
+{
+  "modules": [
+    { "type": "cpu", "key": "CPU", "format": "{name} [{vendor}, {physical_cores}c/{cores}t, {freq_ghz} GHz]" },
+    { "type": "display", "format": "{resolution} @ {refresh_hz} Hz (scale {scale})" },
+    { "type": "battery", "format": "{percent}% · health {health}% · {cycles} cycles" }
+  ]
+}
+```
+
+`{value}`/`{text}` always expand to the module's display text; any named field above can be used as a placeholder.
 
 ## Config
 
