@@ -3,6 +3,7 @@ use std::fs;
 use std::net::UdpSocket;
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug)]
@@ -807,7 +808,8 @@ fn info_gpu() -> Value {
 fn pci_lookup(vendor: &str, device: &str) -> Option<String> {
     let v = vendor.trim_start_matches("0x").to_lowercase();
     let d = device.trim_start_matches("0x").to_lowercase();
-    let db = read("/usr/share/hwdata/pci.ids");
+    static PCI_IDS: OnceLock<String> = OnceLock::new();
+    let db = PCI_IDS.get_or_init(|| read("/usr/share/hwdata/pci.ids"));
     if db.is_empty() {
         return None;
     }
@@ -2385,11 +2387,8 @@ fn deep_gpu() -> Value {
                 nvidia_gpu = nvidia_gpu
                     || driver == "nvidia"
                     || vendor.trim_start_matches("0x").eq_ignore_ascii_case("10de");
-                let name = pci_lookup(&vendor, &device).unwrap_or_default();
-                let text = match &base {
-                    Value::Info { text, .. } => text.clone(),
-                    _ => name.clone(),
-                };
+                // `base` already resolved the PCI name; do not scan pci.ids twice.
+                let text = value_text(&base);
                 extra.push(("vendor_id", trim_pci(&vendor)));
                 extra.push(("device_id", trim_pci(&device)));
                 extra.push(("type", gpu_kind(&text, &driver).to_string()));
