@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Instant;
 
-const VERSION: &str = "3.1.0";
+const VERSION: &str = "3.2.0";
 const FIELDS: &[&str] = &["user", "host", "os", "kernel", "cpu", "gpu", "ram", "disk"];
 const ALL_FIELDS: &[&str] = &[
     "user",
@@ -135,6 +135,13 @@ struct ModuleSpec {
     key: Option<String>,
     format: Option<String>,
     key_color: Option<String>,
+    value_color: Option<String>,
+    prefix: String,
+    suffix: String,
+    separator: Option<String>,
+    align: Option<String>,
+    max_width: Option<usize>,
+    hide: bool,
 }
 
 impl ModuleSpec {
@@ -144,6 +151,13 @@ impl ModuleSpec {
             key: None,
             format: None,
             key_color: None,
+            value_color: None,
+            prefix: String::new(),
+            suffix: String::new(),
+            separator: None,
+            align: None,
+            max_width: None,
+            hide: false,
         }
     }
     fn display_key(&self) -> String {
@@ -239,7 +253,9 @@ struct Opts {
     list_image_modes: bool,
     list_presets: bool,
     doctor: bool,
+    explain: bool,
     json: bool,
+    json_mode: String,
     only: Option<String>,
     all: bool,
     image: Option<String>,
@@ -289,7 +305,9 @@ impl Default for Opts {
             list_image_modes: false,
             list_presets: false,
             doctor: false,
+            explain: false,
             json: false,
+            json_mode: String::new(),
             only: None,
             all: false,
             image: None,
@@ -423,9 +441,33 @@ fn parse_args(args: &[String]) -> Opts {
             "--list-image-modes" => o.list_image_modes = true,
             "--list-presets" => o.list_presets = true,
             "--doctor" => o.doctor = true,
+            "--explain" => o.explain = true,
             "--json" => {
                 o.json = true;
                 o.format = "json".into();
+                o.json_mode = match val_inline.as_deref() {
+                    Some("compact") => "compact".into(),
+                    Some("detailed") => "detailed".into(),
+                    Some("pretty") | None => "pretty".into(),
+                    Some(other) => fail(&format!(
+                        "unknown json mode: {other} (use pretty, compact or detailed)"
+                    )),
+                };
+            }
+            "--json-compact" => {
+                o.json = true;
+                o.format = "json".into();
+                o.json_mode = "compact".into();
+            }
+            "--json-detailed" => {
+                o.json = true;
+                o.format = "json".into();
+                o.json_mode = "detailed".into();
+            }
+            "--json-pretty" => {
+                o.json = true;
+                o.format = "json".into();
+                o.json_mode = "pretty".into();
             }
             "-o" | "--only" => o.only = Some(take_val(&key)),
             "--all" => o.all = true,
@@ -468,6 +510,9 @@ fn parse_args(args: &[String]) -> Opts {
                 o.format = v.clone();
                 if v == "json" {
                     o.json = true;
+                    if o.json_mode.is_empty() {
+                        o.json_mode = "pretty".into();
+                    }
                 }
             }
             "--cache-ttl" => {
@@ -544,24 +589,54 @@ fn modules_from_config(cfg: &Value) -> Option<Vec<ModuleSpec>> {
                 fail("module object must have string 'type'");
             };
             let kind = normalize_kind(kind_raw).unwrap_or_else(|e| fail(&e));
-            let key = obj
-                .get("key")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let format = obj
-                .get("format")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let key_color = obj
-                .get("keyColor")
-                .or_else(|| obj.get("key_color"))
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+            let text = |names: &[&str]| -> Option<String> {
+                names
+                    .iter()
+                    .find_map(|n| obj.get(*n).and_then(|v| v.as_str()))
+                    .map(|s| s.to_string())
+            };
+            let key = text(&["key", "label"]);
+            let format = text(&["format", "template"]);
+            let key_color = text(&["keyColor", "key_color"]);
+            let value_color = text(&["valueColor", "value_color"]);
+            let prefix = text(&["prefix"]).unwrap_or_default();
+            let suffix = text(&["suffix"]).unwrap_or_default();
+            let separator = text(&["separator"]);
+            let align = match text(&["align", "keyAlign", "key_align"]).as_deref() {
+                None | Some("auto") => None,
+                Some("left") => Some("left".to_string()),
+                Some("right") => Some("right".to_string()),
+                Some(other) => fail(&format!(
+                    "module {kind}: align must be left/right/auto, got {other}"
+                )),
+            };
+            let max_width = obj
+                .get("maxWidth")
+                .or_else(|| obj.get("max_width"))
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+                .or_else(|| text(&["maxWidth", "max_width"]).and_then(|s| s.parse::<usize>().ok()));
+            if max_width == Some(0) {
+                fail(&format!("module {kind}: maxWidth must be at least 1"));
+            }
+            let hide = obj
+                .get("hide")
+                .or_else(|| obj.get("hidden"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+                || obj.get("enabled").and_then(|v| v.as_bool()) == Some(false);
             out.push(ModuleSpec {
                 kind,
                 key,
                 format,
                 key_color,
+                value_color,
+                prefix,
+                suffix,
+                separator,
+                align,
+                max_width,
+                hide,
             });
         } else {
             fail("modules entries must be strings or objects");
@@ -570,28 +645,72 @@ fn modules_from_config(cfg: &Value) -> Option<Vec<ModuleSpec>> {
     Some(out)
 }
 
+fn config_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) => match s.to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => Some(true),
+            "0" | "false" | "no" | "off" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn config_number(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
 fn config_to_args(cfg: &Value) -> (Vec<String>, Option<Vec<ModuleSpec>>) {
-    let Some(obj) = cfg.as_object() else {
+    let Some(root) = cfg.as_object() else {
         return (vec![], None);
     };
+    // `settings` is an optional nested block; top-level keys win.
+    let mut obj = serde_json::Map::new();
+    if let Some(settings) = root.get("settings").and_then(|v| v.as_object()) {
+        for (k, v) in settings {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+    for (k, v) in root {
+        if k != "settings" {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
+
     let mut args: Vec<String> = vec![];
     let mut config_modules = None;
-    for (k, v) in obj {
-        match k.as_str() {
-            "$schema" => {}
-            "modules" => {
-                config_modules = modules_from_config(cfg);
+    let push_flag = |args: &mut Vec<String>, name: &str, v: &Value| {
+        if let Some(b) = config_bool(v) {
+            if b {
+                args.push(format!("--{name}"));
             }
+        } else if let Some(n) = config_number(v) {
+            args.push(format!("--{name}={n}"));
+        } else if let Some(s) = v.as_str() {
+            args.push(format!("--{name}={s}"));
+        }
+    };
+
+    for (k, v) in &obj {
+        match k.as_str() {
+            "$schema" | "modules" | "presets" | "version" | "settings" => {}
             "logo" => {
                 if let Some(s) = v.as_str() {
                     args.push(format!("--logo={s}"));
                 } else if let Some(o) = v.as_object() {
-                    if let Some(t) = o.get("type").and_then(|x| x.as_str())
-                        && t == "none"
-                    {
+                    if o.get("type").and_then(|x| x.as_str()) == Some("none") {
                         args.push("--logo=none".into());
                     }
-                    if let Some(src) = o.get("source").and_then(|x| x.as_str()) {
+                    if let Some(src) = o
+                        .get("source")
+                        .or_else(|| o.get("path"))
+                        .and_then(|x| x.as_str())
+                    {
                         args.push(format!("--logo-file={src}"));
                     }
                     if let Some(c1) = o.get("color1").and_then(|x| x.as_str()) {
@@ -607,7 +726,7 @@ fn config_to_args(cfg: &Value) -> (Vec<String>, Option<Vec<ModuleSpec>>) {
                     if let Some(s) = o.get("style").and_then(|x| x.as_str()) {
                         args.push(format!("--bar-style={s}"));
                     }
-                    if let Some(n) = o.get("width").and_then(|x| x.as_i64()) {
+                    if let Some(n) = o.get("width").and_then(config_number) {
                         args.push(format!("--bar-width={n}"));
                     }
                 }
@@ -626,10 +745,10 @@ fn config_to_args(cfg: &Value) -> (Vec<String>, Option<Vec<ModuleSpec>>) {
                     if let Some(m) = o.get("mode").and_then(|x| x.as_str()) {
                         args.push(format!("--image-mode={m}"));
                     }
-                    if let Some(n) = o.get("width").and_then(|x| x.as_i64()) {
+                    if let Some(n) = o.get("width").and_then(config_number) {
                         args.push(format!("--image-width={n}"));
                     }
-                    if let Some(n) = o.get("height").and_then(|x| x.as_i64()) {
+                    if let Some(n) = o.get("height").and_then(config_number) {
                         args.push(format!("--image-height={n}"));
                     }
                     if let Some(p) = o.get("position").and_then(|x| x.as_str()) {
@@ -640,24 +759,87 @@ fn config_to_args(cfg: &Value) -> (Vec<String>, Option<Vec<ModuleSpec>>) {
                     }
                 }
             }
-            _ => {
-                if let Some(b) = v.as_bool() {
-                    if b {
-                        args.push(format!("--{}", k));
+            "only" => {
+                if let Some(s) = v.as_str() {
+                    args.push(format!("--only={s}"));
+                } else if let Some(a) = v.as_array() {
+                    let list: Vec<&str> = a.iter().filter_map(|x| x.as_str()).collect();
+                    if !list.is_empty() {
+                        args.push(format!("--only={}", list.join(",")));
                     }
-                } else if let Some(n) = v.as_i64() {
-                    args.push(format!("--{}={}", k, n));
-                } else if let Some(s) = v.as_str() {
-                    args.push(format!("--{}={}", k, s));
                 }
             }
+            "bar-style" | "bar-width" | "image-mode" | "image-position" | "image-bg"
+            | "image-width" | "image-height" | "cache-ttl" | "separator" | "format" | "theme"
+            | "color" | "accent" | "preset" | "width" => {
+                push_flag(&mut args, k, v);
+            }
+            "no-logo" | "no-color" | "no-cache" | "no-network" | "compact" | "ascii"
+            | "oneline" | "all" | "timing" => {
+                push_flag(&mut args, k, v);
+            }
+            // Unknown keys are tolerated so that new config fields and
+            // documentation-only keys do not break older binaries.
+            _ => {}
         }
+    }
+    if obj.contains_key("modules") {
+        config_modules = modules_from_config(cfg);
     }
     (args, config_modules)
 }
 
-fn apply_preset(o: &mut Opts) {
+/// Environment-based overrides, applied after the config file and before CLI
+/// arguments. This makes one-shot tweaks convenient without editing files.
+fn env_args() -> Vec<String> {
+    let mut args = vec![];
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let truthy = |v: String| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+    let mappings = [
+        ("NULLFETCH_THEME", "--theme"),
+        ("NULLFETCH_LOGO", "--logo"),
+        ("NULLFETCH_COLOR", "--color"),
+        ("NULLFETCH_ACCENT", "--accent"),
+        ("NULLFETCH_SEPARATOR", "--separator"),
+        ("NULLFETCH_FORMAT", "--format"),
+        ("NULLFETCH_PRESET", "--preset"),
+        ("NULLFETCH_IMAGE", "--image"),
+        ("NULLFETCH_IMAGE_MODE", "--image-mode"),
+        ("NULLFETCH_IMAGE_POSITION", "--image-position"),
+        ("NULLFETCH_BAR_STYLE", "--bar-style"),
+        ("NULLFETCH_BAR_WIDTH", "--bar-width"),
+        ("NULLFETCH_CACHE_TTL", "--cache-ttl"),
+    ];
+    for (env, flag) in mappings {
+        if let Some(v) = var(env) {
+            args.push(format!("{flag}={v}"));
+        }
+    }
+    for (env, flag) in [
+        ("NULLFETCH_NO_COLOR", "--no-color"),
+        ("NULLFETCH_NO_LOGO", "--no-logo"),
+        ("NULLFETCH_NO_CACHE", "--no-cache"),
+        ("NULLFETCH_NO_NETWORK", "--no-network"),
+        ("NULLFETCH_COMPACT", "--compact"),
+        ("NULLFETCH_ASCII", "--ascii"),
+        ("NULLFETCH_ONELINE", "--oneline"),
+        ("NULLFETCH_ALL", "--all"),
+        ("NULLFETCH_TIMING", "--timing"),
+    ] {
+        if var(env).is_some_and(truthy) {
+            args.push(flag.into());
+        }
+    }
+    args
+}
+
+fn apply_preset(o: &mut Opts, cfg: &Value) {
     let Some(p) = o.preset.as_deref() else { return };
+    // User presets are merged into the config before arguments are parsed;
+    // only built-ins need to be translated here.
+    if cfg.get("presets").and_then(|v| v.get(p)).is_some() {
+        return;
+    }
     let modules = match p {
         "minimal" => Some(vec!["os", "kernel", "cpu", "ram"]),
         "full" => {
@@ -717,12 +899,63 @@ fn cache_name_for(field: &str) -> String {
 }
 
 fn worker_count() -> usize {
+    if let Ok(v) = std::env::var("NULLFETCH_WORKERS")
+        && let Ok(n) = v.parse::<usize>()
+        && n > 0
+    {
+        return n.min(64);
+    }
     let cpu = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
-    // Mostly file reads and short process spawns: roughly 3/4 of logical CPUs
-    // avoids oversubscribing while still overlapping slow modules.
-    ((cpu * 3) / 4).clamp(2, 6)
+    // Mostly file reads and short process spawns: one worker per logical CPU
+    // (capped) overlaps slow modules without excessive thread setup.
+    cpu.clamp(2, 6)
+}
+
+/// Modules that are aliases of the same detector only need to be collected once.
+fn canonical_field(field: &str) -> &str {
+    match field {
+        "resolution" => "display",
+        _ => field,
+    }
+}
+
+fn run_jobs(
+    jobs: Vec<String>,
+    cache_ttl: i64,
+    use_cache: bool,
+) -> (
+    BTreeMap<String, modules::Value>,
+    std::collections::HashMap<String, f64>,
+) {
+    let mut data = BTreeMap::new();
+    let mut timings = std::collections::HashMap::new();
+    for f in jobs {
+        let t = Instant::now();
+        let ttl = if use_cache && (f.starts_with("command:") || is_slow(&f)) {
+            cache_ttl
+        } else {
+            0
+        };
+        let cname = cache_name_for(&f);
+        let v = if ttl > 0 {
+            if let Some(cached) = cache::read(&cname, ttl) {
+                modules::value_from_json(&cached)
+            } else {
+                let got = modules::get(&f);
+                if !matches!(got, modules::Value::None) {
+                    cache::write(&cname, &modules::value_to_json(&got));
+                }
+                got
+            }
+        } else {
+            modules::get(&f)
+        };
+        timings.insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
+        data.insert(f, v);
+    }
+    (data, timings)
 }
 
 fn collect(
@@ -733,72 +966,70 @@ fn collect(
     BTreeMap<String, modules::Value>,
     std::collections::HashMap<String, f64>,
 ) {
-    let mut jobs = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut aliases: Vec<(String, Vec<String>)> = Vec::new();
+    let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for spec in specs {
         let f = spec.kind.clone();
         if matches!(f.as_str(), "break" | "separator" | "custom") {
             continue;
         }
-        if seen.insert(f.clone()) {
-            jobs.push(f);
+        let canon = canonical_field(&f).to_string();
+        if let Some(&i) = index.get(&canon) {
+            aliases[i].1.push(f);
+        } else {
+            index.insert(canon.clone(), aliases.len());
+            aliases.push((canon, vec![f]));
         }
     }
     let empty = (BTreeMap::new(), std::collections::HashMap::new());
-    if jobs.is_empty() {
+    if aliases.is_empty() {
         return empty;
     }
 
-    // Static round-robin chunks avoid a shared queue and mutexes entirely:
-    // each worker owns its jobs and merges results once at the end.
-    let worker_count = worker_count().min(jobs.len());
-    let mut parts = vec![Vec::new(); worker_count];
-    for (i, job) in jobs.into_iter().enumerate() {
-        parts[i % worker_count].push(job);
-    }
+    // Start expensive modules first so the longest job is not the last one
+    // left running while other workers are idle.
+    let mut jobs: Vec<String> = aliases.iter().map(|(c, _)| c.clone()).collect();
+    jobs.sort_by_key(|f| !is_slow(f));
 
-    let mut handles = Vec::with_capacity(worker_count);
-    for part in parts {
-        if part.is_empty() {
-            continue;
+    let (base, base_timings) = if jobs.len() <= 2 || worker_count() <= 1 {
+        // For tiny workloads thread creation costs more than it saves.
+        run_jobs(jobs, cache_ttl, use_cache)
+    } else {
+        // Static round-robin chunks avoid a shared queue and mutexes entirely:
+        // each worker owns its jobs and merges results once at the end.
+        let worker_count = worker_count().min(jobs.len());
+        let mut parts = vec![Vec::new(); worker_count];
+        for (i, job) in jobs.into_iter().enumerate() {
+            parts[i % worker_count].push(job);
         }
-        handles.push(thread::spawn(move || {
-            let mut local_data = BTreeMap::new();
-            let mut local_timings = std::collections::HashMap::new();
-            for f in part {
-                let t = Instant::now();
-                let ttl = if use_cache && (f.starts_with("command:") || is_slow(&f)) {
-                    cache_ttl
-                } else {
-                    0
-                };
-                let cname = cache_name_for(&f);
-                let v = if ttl > 0 {
-                    if let Some(cached) = cache::read(&cname, ttl) {
-                        modules::value_from_json(&cached)
-                    } else {
-                        let got = modules::get(&f);
-                        if !matches!(got, modules::Value::None) {
-                            cache::write(&cname, &modules::value_to_json(&got));
-                        }
-                        got
-                    }
-                } else {
-                    modules::get(&f)
-                };
-                local_timings.insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
-                local_data.insert(f, v);
+        let mut handles = Vec::with_capacity(worker_count);
+        for part in parts {
+            if part.is_empty() {
+                continue;
             }
-            (local_data, local_timings)
-        }));
-    }
+            handles.push(thread::spawn(move || run_jobs(part, cache_ttl, use_cache)));
+        }
+        let mut data = BTreeMap::new();
+        let mut timings = std::collections::HashMap::new();
+        for h in handles {
+            if let Ok((part_data, part_timings)) = h.join() {
+                data.extend(part_data);
+                timings.extend(part_timings);
+            }
+        }
+        (data, timings)
+    };
 
     let mut data = BTreeMap::new();
     let mut timings = std::collections::HashMap::new();
-    for h in handles {
-        if let Ok((part_data, part_timings)) = h.join() {
-            data.extend(part_data);
-            timings.extend(part_timings);
+    for (canon, names) in aliases {
+        let Some(v) = base.get(&canon).cloned() else {
+            continue;
+        };
+        let t = base_timings.get(&canon).copied().unwrap_or(0.0);
+        for name in names {
+            data.insert(name.clone(), v.clone());
+            timings.insert(name, t);
         }
     }
     (data, timings)
@@ -891,14 +1122,14 @@ fn get_logo(opts: &Opts) -> (Vec<String>, bool) {
             names.join(", ")
         ));
     }
-    for (k, v) in &map {
+    for (k, v) in map {
         if *k == name {
             return (v.lines().map(|l| l.to_string()).collect(), false);
         }
     }
     let aliases = logos::aliases();
     if let Some(real) = aliases.get(name.as_str()) {
-        for (k, v) in &map {
+        for (k, v) in map {
             if k == real {
                 return (v.lines().map(|l| l.to_string()).collect(), false);
             }
@@ -909,12 +1140,12 @@ fn get_logo(opts: &Opts) -> (Vec<String>, bool) {
         "windows" => "windows",
         _ => "linux",
     };
-    for (k, v) in &map {
+    for (k, v) in map {
         if *k == fallback {
             return (v.lines().map(|l| l.to_string()).collect(), false);
         }
     }
-    for (k, v) in &map {
+    for (k, v) in map {
         if *k == "linux" {
             return (v.lines().map(|l| l.to_string()).collect(), false);
         }
@@ -932,7 +1163,7 @@ fn parse_bg(s: Option<&str>) -> [u8; 3] {
         .unwrap_or([0, 0, 0])
 }
 
-fn truncate_visible(s: &str, max: usize, ascii: bool) -> String {
+pub(crate) fn truncate_visible(s: &str, max: usize, ascii: bool) -> String {
     let v = render::visible_len(s);
     if v <= max {
         return s.to_string();
@@ -1024,13 +1255,14 @@ fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, op
         }
     }
 
-    let width = opts.width.unwrap_or_else(|| term_width().0);
     if logo.is_empty() {
+        let width = opts.width.unwrap_or(usize::MAX);
         for l in info {
             println!("{}", truncate_visible(&l, width, opts.ascii));
         }
         return;
     }
+    let width = opts.width.unwrap_or_else(|| term_width().0);
     let logo_w = logo
         .iter()
         .map(|l| render::visible_len(l))
@@ -1065,23 +1297,36 @@ fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, op
     }
 }
 
+#[cfg(unix)]
+fn term_size_fd(fd: i32) -> Option<(usize, usize)> {
+    // SAFETY: TIOCGWINSZ only writes to the provided winsize structure.
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut ws) };
+    if rc == 0 && ws.ws_col > 0 && ws.ws_row > 0 {
+        Some((ws.ws_col as usize, ws.ws_row as usize))
+    } else {
+        None
+    }
+}
+
 fn term_width() -> (usize, usize) {
+    // Avoid spawning `stty` on every run: ask the terminal directly.
     #[cfg(unix)]
-    if let Ok(out) = std::process::Command::new("stty").args(["size"]).output() {
-        let s = String::from_utf8_lossy(&out.stdout);
-        let mut it = s.split_whitespace();
-        let rows = it.next().and_then(|x| x.parse().ok()).unwrap_or(0usize);
-        let cols = it.next().and_then(|x| x.parse().ok()).unwrap_or(0usize);
-        if cols > 0 && rows > 0 {
-            return (cols, rows);
+    for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO, libc::STDIN_FILENO] {
+        if let Some(size) = term_size_fd(fd) {
+            return size;
         }
     }
-    if let (Ok(c), Ok(r)) = (std::env::var("COLUMNS"), std::env::var("LINES"))
-        && let (Ok(c), Ok(r)) = (c.parse::<usize>(), r.parse::<usize>())
-        && c > 0
-        && r > 0
-    {
-        return (c, r);
+    let cols = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0);
+    let rows = std::env::var("LINES")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0);
+    if let Some(c) = cols {
+        return (c, rows.unwrap_or(24));
     }
     #[cfg(windows)]
     if let Ok(out) = std::process::Command::new("powershell")
@@ -1122,11 +1367,14 @@ fn compact_json_value(v: &modules::Value) -> Value {
     }
 }
 
-fn print_json(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>) {
+fn print_json(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, mode: &str) {
     let mut m = Map::new();
+    let detailed = mode == "detailed";
     let default_only = specs.len() == FIELDS.len()
         && specs.iter().zip(FIELDS.iter()).all(|(a, b)| a.kind == *b)
-        && specs.iter().all(|s| s.format.is_none() && s.key.is_none());
+        && specs
+            .iter()
+            .all(|s| s.format.is_none() && s.key.is_none() && !s.hide);
     let kinds: Vec<String> = if default_only {
         FIELDS.iter().map(|s| s.to_string()).collect()
     } else {
@@ -1137,17 +1385,22 @@ fn print_json(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>) {
             .get(&k)
             .cloned()
             .unwrap_or(modules::Value::Text("?".into()));
-        let j = if default_only {
-            compact_json_value(&v)
-        } else {
+        let j = if detailed || !default_only {
             modules::value_to_json(&v)
+        } else {
+            compact_json_value(&v)
         };
         m.insert(k, j);
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&Value::Object(m)).unwrap()
-    );
+    if detailed {
+        m.insert("schemaVersion".into(), json!(1));
+    }
+    let value = Value::Object(m);
+    if mode == "compact" {
+        println!("{}", serde_json::to_string(&value).unwrap());
+    } else {
+        println!("{}", serde_json::to_string_pretty(&value).unwrap());
+    }
 }
 
 fn print_csv(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>) {
@@ -1247,12 +1500,221 @@ fn print_doctor(opts: &Opts) {
     }
 }
 
+fn arg_present(args: &[String], names: &[&str]) -> bool {
+    args.iter().any(|a| {
+        let key = a.split('=').next().unwrap_or(a);
+        names.contains(&key)
+    })
+}
+
+fn env_present(names: &[&str]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|n| std::env::var(n).ok().filter(|v| !v.is_empty()))
+}
+
+fn source_label(
+    args: &[String],
+    cli_names: &[&str],
+    env_names: &[&str],
+    cfg: &Value,
+    cfg_keys: &[&str],
+) -> &'static str {
+    if arg_present(args, cli_names) {
+        "cli"
+    } else if env_present(env_names).is_some() {
+        "env"
+    } else if cfg_keys
+        .iter()
+        .any(|k| cfg.get(*k).is_some() || cfg.get("settings").and_then(|s| s.get(*k)).is_some())
+    {
+        "config"
+    } else {
+        "default"
+    }
+}
+
+fn print_explain(
+    specs: &[ModuleSpec],
+    opts: &Opts,
+    cfg_path: &std::path::Path,
+    cfg_exists: bool,
+    cfg: &Value,
+    cli_args: &[String],
+) {
+    let src =
+        |cli: &[&str], env: &[&str], keys: &[&str]| source_label(cli_args, cli, env, cfg, keys);
+    println!("version: {VERSION}");
+    if cfg_exists {
+        println!("config: {} (loaded)", cfg_path.display());
+    } else {
+        println!("config: {} (not found)", cfg_path.display());
+    }
+    if let Some(inc) = cfg.get("include").or_else(|| cfg.get("extends")) {
+        println!(
+            "include: {}",
+            serde_json::to_string(inc).unwrap_or_default()
+        );
+    }
+    if let Some(p) = &opts.preset {
+        let kind = if cfg.get("presets").and_then(|v| v.get(p)).is_some() {
+            "config"
+        } else {
+            "built-in"
+        };
+        println!("preset: {p} ({kind})");
+    }
+    println!("output: {}", opts.format);
+    println!(
+        "color: {} [{}]",
+        if opts.color { "on" } else { "off" },
+        src(
+            &["--color", "--no-color"],
+            &["NULLFETCH_COLOR", "NULLFETCH_NO_COLOR", "NO_COLOR"],
+            &["color"]
+        )
+    );
+    println!(
+        "theme: {} [{}]",
+        opts.theme,
+        src(&["--theme"], &["NULLFETCH_THEME"], &["theme"])
+    );
+    if let Some(a) = &opts.accent {
+        println!(
+            "accent: {a} [{}]",
+            src(&["--accent"], &["NULLFETCH_ACCENT"], &["accent"])
+        );
+    }
+    println!(
+        "logo: {}{} [{}]",
+        opts.logo_name,
+        if opts.logo { "" } else { " (hidden)" },
+        src(
+            &["--logo", "--no-logo", "--logo-file"],
+            &["NULLFETCH_LOGO", "NULLFETCH_NO_LOGO"],
+            &["logo"]
+        )
+    );
+    println!(
+        "separator: {:?} [{}]",
+        opts.separator,
+        src(&["--separator"], &["NULLFETCH_SEPARATOR"], &["separator"])
+    );
+    println!(
+        "bar: {} x {} [{}]",
+        opts.bar_style,
+        opts.bar_width,
+        src(
+            &["--bar-style", "--bar-width"],
+            &["NULLFETCH_BAR_STYLE", "NULLFETCH_BAR_WIDTH"],
+            &["bar", "bar-style", "bar-width"]
+        )
+    );
+    println!(
+        "cache: {} (ttl {}s) [{}]",
+        if opts.no_cache { "off" } else { "on" },
+        opts.cache_ttl,
+        src(
+            &["--no-cache", "--cache-ttl"],
+            &["NULLFETCH_NO_CACHE", "NULLFETCH_CACHE_TTL"],
+            &["no-cache", "cache-ttl"]
+        )
+    );
+    println!(
+        "network: {} [{}]",
+        if opts.no_network { "off" } else { "on" },
+        src(
+            &["--no-network"],
+            &["NULLFETCH_NO_NETWORK"],
+            &["no-network"]
+        )
+    );
+    println!("modules ({}):", specs.len());
+    for s in specs {
+        let mut extra = vec![];
+        if let Some(k) = &s.key {
+            extra.push(format!("key={k}"));
+        }
+        if let Some(f) = &s.format {
+            extra.push(format!("format={f}"));
+        }
+        if s.align.as_deref() == Some("left") {
+            extra.push("align=left".into());
+        }
+        if let Some(w) = s.max_width {
+            extra.push(format!("maxWidth={w}"));
+        }
+        if !s.prefix.is_empty() {
+            extra.push(format!("prefix={:?}", s.prefix));
+        }
+        if !s.suffix.is_empty() {
+            extra.push(format!("suffix={:?}", s.suffix));
+        }
+        if let Some(c) = &s.value_color {
+            extra.push(format!("valueColor={c}"));
+        }
+        if extra.is_empty() {
+            println!("  {}", s.kind);
+        } else {
+            println!("  {}  {}", s.kind, extra.join(" "));
+        }
+    }
+}
+
+fn parse_scalar(text: &str) -> Value {
+    match text {
+        "true" | "yes" | "on" => return json!(true),
+        "false" | "no" | "off" => return json!(false),
+        "null" => return Value::Null,
+        _ => {}
+    }
+    if let Ok(n) = text.parse::<i64>() {
+        return json!(n);
+    }
+    if let Ok(n) = text.parse::<f64>() {
+        return json!(n);
+    }
+    if (text.starts_with('{') || text.starts_with('['))
+        && let Ok(v) = serde_json::from_str::<Value>(text)
+    {
+        return v;
+    }
+    json!(text)
+}
+
+fn set_path(root: &mut Value, path: &str, value: Value) -> Result<(), String> {
+    let mut parts = path.split('.').peekable();
+    let mut cur = root;
+    while let Some(part) = parts.next() {
+        if part.is_empty() {
+            return Err(format!("invalid config path: {path}"));
+        }
+        let is_last = parts.peek().is_none();
+        let obj = cur
+            .as_object_mut()
+            .ok_or_else(|| format!("config path is not an object: {path}"))?;
+        if is_last {
+            obj.insert(part.to_string(), value);
+            return Ok(());
+        }
+        cur = obj.entry(part.to_string()).or_insert_with(|| json!({}));
+    }
+    Ok(())
+}
+
 fn set_config(opts: &Opts, text: &str) -> Result<(), String> {
     let Some((k, v)) = text.split_once('=') else {
         return Err(format!("--set needs KEY=VALUE: {text}"));
     };
-    let path = config::config_path(opts.config_file.as_deref());
+    let path = config::resolved_path(&config::config_path(opts.config_file.as_deref()));
     let mut data = config::load_config(&path)?;
+    if k.contains('.') {
+        set_path(&mut data, k, parse_scalar(v))?;
+
+        config::write_config(&path, &data)?;
+        println!("set {k} = {v}");
+        return Ok(());
+    }
     let obj = data.as_object_mut().ok_or("invalid config")?;
     match k {
         "modules" => {
@@ -1283,7 +1745,7 @@ fn set_config(opts: &Opts, text: &str) -> Result<(), String> {
 
 fn print_help() {
     println!(
-        "nullfetch {VERSION} - PC info\n\nUsage:\n  nullfetch [options]\n\nOptions:\n  -h, --help          show this help\n      --version       show version\n      --no-logo       hide logo\n      --logo NAME     logo name or auto/none\n      --logo-file F   custom ASCII logo file\n      --image FILE    show image\n      --image-mode M  {}\n      --image-width N image width\n      --image-height N image height\n      --image-position P side/top/bottom\n      --image-bg C    image background\n      --accent COLOR  accent color\n      --color MODE    auto/always/never\n      --no-color      disable color\n      --theme NAME    theme\n      --compact       compact layout\n      --all           all modules\n      --preset NAME   minimal/full/dev/server\n      --doctor        diagnostics\n  -o, --only FIELDS   comma separated fields\n      --format F      text,json,csv,markdown,oneline\n      --json          JSON output\n      --oneline       one line\n      --separator S   separator\n      --bar-width N   bar width\n      --bar-style S   blocks/ascii/arrows/dots/lines\n      --cache-ttl N   cache ttl seconds\n      --no-cache      ignore cache\n      --no-network    skip public_ip/local_ip/network\n      --timing        timing to stderr\n      --list-fields   list fields\n      --list-presets  list presets\n      --list-logos    list logos\n      --list-image-modes list image modes\n      --save-config   save defaults\n      --show-config   show config\n      --reset-config  reset config\n      --init-config   write example config\n      --gen-config [F] write config (alias)\n      --set K=V       set config\n      --config FILE   config file\n\nConfig:\n  JSON/JSONC. modules can be strings or objects:\n  {{\"type\":\"cpu\",\"key\":\"CPU\",\"format\":\"{{value}}\",\"keyColor\":\"#ff0\"}}\n\nFields:\n  {} (default)\n  {} (extra)\n  command:<name>:<cmd> (custom)\n\nExamples:\n  nullfetch --preset dev\n  nullfetch --only cpu,ram,command:git:git\\ branch\\ --show-current\n  nullfetch --all --format markdown\n  nullfetch --gen-config ~/.config/nullfetch/config.jsonc",
+        "nullfetch {VERSION} - PC info\n\nUsage:\n  nullfetch [options]\n\nOptions:\n  -h, --help          show this help\n      --version       show version\n      --no-logo       hide logo\n      --logo NAME     logo name or auto/none\n      --logo-file F   custom ASCII logo file\n      --image FILE    show image\n      --image-mode M  {}\n      --image-width N image width\n      --image-height N image height\n      --image-position P side/top/bottom\n      --image-bg C    image background\n      --accent COLOR  accent color\n      --color MODE    auto/always/never\n      --no-color      disable color\n      --theme NAME    theme\n      --compact       compact layout\n      --all           all modules\n      --preset NAME   minimal/full/dev/server\n      --doctor        diagnostics\n      --explain       show effective settings and their source\n  -o, --only FIELDS   comma separated fields\n      --format F      text,json,csv,markdown,oneline\n      --json[=MODE]   JSON output: pretty, compact, detailed\n      --json-compact  compact single-line JSON\n      --json-detailed rich JSON with schemaVersion\n      --oneline       one line\n      --separator S   separator\n      --bar-width N   bar width\n      --bar-style S   blocks/ascii/arrows/dots/lines\n      --cache-ttl N   cache ttl seconds\n      --no-cache      ignore cache\n      --no-network    skip public_ip/local_ip/network\n      --timing        timing to stderr\n      --list-fields   list fields\n      --list-presets  list presets\n      --list-logos    list logos\n      --list-image-modes list image modes\n      --save-config   save defaults\n      --show-config   show config\n      --reset-config  reset config\n      --init-config   write example config\n      --gen-config [F] write config (alias)\n      --set K=V       set config\n      --config FILE   config file\n\nConfig:\n  JSON/JSONC. modules can be strings or objects:\n  {{\"type\":\"cpu\",\"key\":\"CPU\",\"format\":\"{{value}}\",\"keyColor\":\"#ff0\"}}\n  Module options: key, format, prefix, suffix, separator, keyColor,\n  valueColor, align (left/right), maxWidth, hide.\n  Also: include/extends, presets, settings, env overrides.\n  Env: NULLFETCH_CONFIG, NULLFETCH_THEME, NULLFETCH_LOGO, NULLFETCH_FORMAT,\n       NULLFETCH_NO_COLOR, NULLFETCH_NO_NETWORK, NULLFETCH_PRESET, ...\n\nFields:\n  {} (default)\n  {} (extra)\n  command:<name>:<cmd> (custom)\n\nExamples:\n  nullfetch --preset dev\n  nullfetch --only cpu,ram,command:git:git\\ branch\\ --show-current\n  nullfetch --all --format markdown\n  nullfetch --gen-config ~/.config/nullfetch/config.jsonc",
         IMAGE_MODES.join(", "),
         FIELDS.join(" "),
         EXTRA_FIELDS.join(" ")
@@ -1296,14 +1758,16 @@ fn main() -> ExitCode {
     if pre.reset_config {
         let p = config::config_path(pre.config_file.as_deref());
         let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(p.with_extension("jsonc"));
         println!("reset {}", p.display());
         return ExitCode::SUCCESS;
     }
     if pre.show_config {
         let p = config::config_path(pre.config_file.as_deref());
+        let shown = config::resolved_path(&p);
         match config::load_config(&p) {
             Ok(v) => {
-                println!("config: {}", p.display());
+                println!("config: {}", shown.display());
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into())
@@ -1315,17 +1779,17 @@ fn main() -> ExitCode {
     }
     if pre.init_config || pre.gen_config {
         let p = config::config_path(pre.config_file.as_deref());
-        if p.exists() {
+        if config::resolved_path(&p).exists() {
             fail(&format!(
                 "config already exists: {}; use --set or --reset-config",
                 p.display()
             ));
         }
-        let sample = config::default_config();
-        if let Err(e) = config::write_config(&p, &sample) {
+        if let Err(e) = config::write_example(&p) {
             fail(&e)
         }
         println!("config written: {}", p.display());
+        println!("edit it and run 'nullfetch --explain' to see the effective settings");
         return ExitCode::SUCCESS;
     }
     if let Some(sv) = pre.set_value.clone() {
@@ -1336,24 +1800,46 @@ fn main() -> ExitCode {
     }
 
     let cfg_path = config::config_path(pre.config_file.as_deref());
-    let mut config_modules: Option<Vec<ModuleSpec>> = None;
-    let mut opts =
-        if cfg_path.exists() || config::legacy_config_path(pre.config_file.as_deref()).is_some() {
-            match config::load_config(&cfg_path) {
-                Ok(cfg) => {
-                    let (cfg_args, mods) = config_to_args(&cfg);
-                    config_modules = mods;
-                    let mut merged = cfg_args;
-                    merged.extend(args.clone());
-                    parse_args(&merged)
-                }
-                Err(e) => fail(&e),
-            }
-        } else {
-            parse_args(&args)
-        };
+    let cfg_exists =
+        cfg_path.exists() || config::legacy_config_path(pre.config_file.as_deref()).is_some();
+    let cfg = if cfg_exists {
+        match config::load_config(&cfg_path) {
+            Ok(cfg) => cfg,
+            Err(e) => fail(&e),
+        }
+    } else {
+        json!({})
+    };
 
-    apply_preset(&mut opts);
+    // A preset is a config overlay. Merge it before arguments are parsed so
+    // that CLI flags still win over preset values.
+    let preset_name = pre
+        .preset
+        .clone()
+        .or_else(|| {
+            std::env::var("NULLFETCH_PRESET")
+                .ok()
+                .filter(|v| !v.is_empty())
+        })
+        .or_else(|| {
+            cfg.get("preset")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        });
+    let mut effective_cfg = cfg.clone();
+    if let Some(name) = preset_name.as_deref()
+        && let Some(preset) = cfg.get("presets").and_then(|p| p.get(name))
+    {
+        config::deep_merge(&mut effective_cfg, preset.clone());
+    }
+
+    let (cfg_args, config_modules) = config_to_args(&effective_cfg);
+    let mut merged = cfg_args;
+    merged.extend(env_args());
+    merged.extend(args.clone());
+    let mut opts = parse_args(&merged);
+
+    apply_preset(&mut opts, &effective_cfg);
     if opts.logo_name == "none" {
         opts.logo = false;
     }
@@ -1390,6 +1876,32 @@ fn main() -> ExitCode {
         println!(
             "minimal: os,kernel,cpu,ram\nfull: *\ndev: os,kernel,shell,terminal,de,wm,cpu,ram,disk,packages,processes,init\nserver: host,os,kernel,uptime,loadavg,cpu,ram,disk,network,local_ip,processes,init"
         );
+        if let Some(presets) = effective_cfg.get("presets").and_then(|v| v.as_object()) {
+            let mut names: Vec<&String> = presets.keys().collect();
+            names.sort();
+            for name in names {
+                let Some(preset) = presets.get(name.as_str()) else {
+                    continue;
+                };
+                let modules = preset
+                    .get("modules")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| {
+                                x.as_str().map(|s| s.to_string()).or_else(|| {
+                                    x.get("type")
+                                        .and_then(|t| t.as_str())
+                                        .map(|s| s.to_string())
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_else(|| "(custom settings)".into());
+                println!("{name} (config): {modules}");
+            }
+        }
         return ExitCode::SUCCESS;
     }
     if opts.list_image_modes {
@@ -1435,7 +1947,13 @@ fn main() -> ExitCode {
     if opts.no_network {
         specs.retain(|s| s.kind != "public_ip" && s.kind != "local_ip" && s.kind != "network");
     }
+    specs.retain(|s| !s.hide);
     let specs = specs;
+
+    if opts.explain {
+        print_explain(&specs, &opts, &cfg_path, cfg_exists, &effective_cfg, &args);
+        return ExitCode::SUCCESS;
+    }
 
     let started = Instant::now();
     let (data, timings) = collect(&specs, opts.cache_ttl, !opts.no_cache);
@@ -1522,7 +2040,12 @@ fn main() -> ExitCode {
     }
 
     if opts.json || opts.format == "json" {
-        print_json(&specs, &data);
+        let mode = if opts.json_mode.is_empty() {
+            "pretty"
+        } else {
+            &opts.json_mode
+        };
+        print_json(&specs, &data, mode);
     } else if opts.format == "csv" {
         print_csv(&specs, &data);
     } else if opts.format == "markdown" {

@@ -58,7 +58,7 @@ _nullfetch() {
         ;;
     esac
 
-    COMPREPLY=($(compgen -W "--help --version --no-logo --logo --logo-file --logo-color-1 --logo-color-2 --image --image-file --image-mode --image-width --image-height --image-position --image-bg --accent --color --theme --preset --compact --no-color --ascii --width --oneline --list-logos --list-fields --list-image-modes --list-presets --save-config --show-config --reset-config --init-config --gen-config --doctor --set --config --all --separator --bar-width --bar-style --format --cache-ttl --no-cache --no-network --timing --only --json" -- "$cur"))
+    COMPREPLY=($(compgen -W "--help --version --no-logo --logo --logo-file --logo-color-1 --logo-color-2 --image --image-file --image-mode --image-width --image-height --image-position --image-bg --accent --color --theme --preset --compact --no-color --ascii --width --oneline --list-logos --list-fields --list-image-modes --list-presets --save-config --show-config --reset-config --init-config --gen-config --doctor --set --config --all --separator --bar-width --bar-style --format --cache-ttl --no-cache --no-network --timing --only --json --json-compact --json-detailed --json-pretty --explain" -- "$cur"))
 }
 
 complete -F _nullfetch nullfetch

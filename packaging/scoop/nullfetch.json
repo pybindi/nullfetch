@@ -1,11 +1,11 @@
 {
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Fast system fetch tool written in Rust",
   "homepage": "https://github.com/pybindi/nullfetch",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/pybindi/nullfetch/releases/download/v3.1.0/nullfetch-v3.1.0-x86_64-pc-windows-msvc.zip",
+      "url": "https://github.com/pybindi/nullfetch/releases/download/v3.2.0/nullfetch-v3.2.0-x86_64-pc-windows-msvc.zip",
       "hash": "REPLACE_WITH_SHA256"
     }
   },

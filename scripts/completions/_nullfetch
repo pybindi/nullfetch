@@ -52,7 +52,11 @@ _nullfetch() {
         '--no-network[disable network modules]' \
         '--timing[print collection time]' \
         '(-o --only)'{-o,--only}'[show only these fields]:fields:('"$fields"')' \
-        '--json[print system info as JSON]'
+        '--json[print system info as JSON]:mode:(pretty compact detailed)' \
+        '--json-compact[compact JSON]' \
+        '--json-detailed[detailed JSON with schemaVersion]' \
+        '--json-pretty[pretty JSON]' \
+        '--explain[show effective settings and sources]'
 }
 
 _nullfetch

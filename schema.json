@@ -202,6 +202,65 @@
               "key_color": {
                 "type": "string",
                 "description": "Snake_case alias for keyColor."
+              },
+              "label": {
+                "type": "string",
+                "description": "Alias for key."
+              },
+              "template": {
+                "type": "string",
+                "description": "Alias for format."
+              },
+              "prefix": {
+                "type": "string",
+                "description": "Text printed before the module line."
+              },
+              "suffix": {
+                "type": "string",
+                "description": "Text printed after the module line."
+              },
+              "separator": {
+                "type": "string",
+                "description": "Per-module key/value separator."
+              },
+              "valueColor": {
+                "type": "string",
+                "description": "Value color as hex or a named color."
+              },
+              "value_color": {
+                "type": "string",
+                "description": "Snake_case alias for valueColor."
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "right",
+                  "auto"
+                ],
+                "description": "Label alignment. Default is right."
+              },
+              "maxWidth": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Truncate the rendered line to this many columns."
+              },
+              "max_width": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Snake_case alias for maxWidth."
+              },
+              "hide": {
+                "type": "boolean",
+                "description": "Skip this module without deleting its config."
+              },
+              "hidden": {
+                "type": "boolean",
+                "description": "Alias for hide."
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "Set false to skip this module."
               }
             },
             "description": "Built-in module (for example cpu, gpu, ram, display, theme) or command:<name>:<command>."
@@ -269,6 +328,68 @@
         "top",
         "bottom"
       ]
+    },
+    "include": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Config files to inherit before this one. Relative paths are resolved from this file."
+    },
+    "extends": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Config files to inherit before this one. Relative paths are resolved from this file."
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Optional nested settings block. Top-level keys win."
+    },
+    "presets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "A named config overlay, selected with --preset or NULLFETCH_PRESET."
+      }
+    },
+    "json": {
+      "type": "boolean"
+    },
+    "json-compact": {
+      "type": "boolean"
+    },
+    "json-detailed": {
+      "type": "boolean"
+    },
+    "explain": {
+      "type": "boolean"
+    },
+    "no-logo": {
+      "type": "boolean"
+    },
+    "no-color": {
+      "type": "boolean"
+    },
+    "timing": {
+      "type": "boolean"
     }
   }
 }

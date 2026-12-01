@@ -6,6 +6,20 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+static OS_RELEASE: OnceLock<String> = OnceLock::new();
+static DISTRO_ID: OnceLock<String> = OnceLock::new();
+
+/// `/etc/os-release` is read once per process instead of once per module.
+fn os_release_text() -> &'static str {
+    OS_RELEASE.get_or_init(|| {
+        if cfg!(target_os = "linux") {
+            fs::read_to_string("/etc/os-release").unwrap_or_default()
+        } else {
+            String::new()
+        }
+    })
+}
+
 #[derive(Clone, Debug)]
 #[allow(dead_code)] // legacy/cache sentinel
 pub enum Value {
@@ -358,10 +372,8 @@ fn hostname() -> String {
 }
 
 fn info_os_text() -> String {
-    if cfg!(target_os = "linux")
-        && let Ok(s) = fs::read_to_string("/etc/os-release")
-    {
-        for line in s.lines() {
+    if cfg!(target_os = "linux") {
+        for line in os_release_text().lines() {
             if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
                 return v.trim_matches('"').to_string();
             }
@@ -409,10 +421,8 @@ fn info_os() -> Value {
     f.insert("name".into(), text.clone());
     f.insert("id".into(), detect_distro_id());
     f.insert("arch".into(), std::env::consts::ARCH.to_string());
-    if cfg!(target_os = "linux")
-        && let Ok(s) = fs::read_to_string("/etc/os-release")
-    {
-        for line in s.lines() {
+    if cfg!(target_os = "linux") {
+        for line in os_release_text().lines() {
             if let Some(v) = line.strip_prefix("VERSION_ID=") {
                 f.insert("version".into(), v.trim_matches('"').to_string());
             }
@@ -428,27 +438,29 @@ fn info_os() -> Value {
 }
 
 pub fn detect_distro_id() -> String {
-    if cfg!(target_os = "linux")
-        && let Ok(s) = fs::read_to_string("/etc/os-release")
-    {
-        let mut id = String::new();
-        let mut like = String::new();
-        for line in s.lines() {
-            if let Some(v) = line.strip_prefix("ID=") {
-                id = v.trim_matches('"').to_lowercase();
+    DISTRO_ID
+        .get_or_init(|| {
+            if cfg!(target_os = "linux") {
+                let mut id = String::new();
+                let mut like = String::new();
+                for line in os_release_text().lines() {
+                    if let Some(v) = line.strip_prefix("ID=") {
+                        id = v.trim_matches('"').to_lowercase();
+                    }
+                    if let Some(v) = line.strip_prefix("ID_LIKE=") {
+                        like = v.trim_matches('"').to_lowercase();
+                    }
+                }
+                if !id.is_empty() {
+                    return id;
+                }
+                if let Some(first) = like.split_whitespace().next() {
+                    return first.to_string();
+                }
             }
-            if let Some(v) = line.strip_prefix("ID_LIKE=") {
-                like = v.trim_matches('"').to_lowercase();
-            }
-        }
-        if !id.is_empty() {
-            return id;
-        }
-        if let Some(first) = like.split_whitespace().next() {
-            return first.to_string();
-        }
-    }
-    std::env::consts::OS.to_string()
+            std::env::consts::OS.to_string()
+        })
+        .clone()
 }
 
 fn kernel() -> String {

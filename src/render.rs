@@ -178,24 +178,35 @@ pub fn render_info_lines_spec(
             .and_then(|c| parse_hex_color(c).or_else(|| named_color(c)))
             .map(|(r, g, b)| ansi_rgb(r, g, b))
             .or_else(|| ac.clone());
+        let value_ac = s
+            .value_color
+            .as_deref()
+            .and_then(|c| parse_hex_color(c).or_else(|| named_color(c)))
+            .map(|(r, g, b)| ansi_rgb(r, g, b));
+        let sep = s.separator.as_deref().unwrap_or(&opts.separator);
+        let align_left = s.align.as_deref() == Some("left");
         let line = if opts.color {
             let ac = key_ac.as_deref().unwrap_or(BOLD);
-            if opts.compact {
-                format!("{ac}{BOLD}{lbl}{RESET}{}{val}", opts.separator)
+            let val = match &value_ac {
+                Some(vc) => format!("{vc}{val}{RESET}"),
+                None => val,
+            };
+            if opts.compact || align_left {
+                format!("{ac}{BOLD}{lbl}{RESET}{sep}{val}")
             } else {
-                format!(
-                    "{ac}{BOLD}{:>w$}{RESET}{}{val}",
-                    lbl,
-                    opts.separator,
-                    w = max_label
-                )
+                format!("{ac}{BOLD}{:>w$}{RESET}{sep}{val}", lbl, w = max_label)
             }
         } else {
-            if opts.compact {
-                format!("{lbl}{}{val}", opts.separator)
+            if opts.compact || align_left {
+                format!("{lbl}{sep}{val}")
             } else {
-                format!("{:>w$}{}{val}", lbl, opts.separator, w = max_label)
+                format!("{:>w$}{sep}{val}", lbl, w = max_label)
             }
+        };
+        let line = format!("{}{}{}", s.prefix, line, s.suffix);
+        let line = match s.max_width {
+            Some(w) => crate::truncate_visible(&line, w, opts.ascii),
+            None => line,
         };
         out.push(line);
     }

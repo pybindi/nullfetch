@@ -16,7 +16,9 @@ DEFAULT_BIN = ROOT / "target" / "release" / "nullfetch"
 
 CASES = {
     "default": ["--logo", "none", "--no-color"],
-    "json-8": ["--logo", "none", "--no-color", "--format", "json"],
+    "json-config": ["--logo", "none", "--no-color", "--format", "json"],
+    "json-compact": ["--logo", "none", "--no-color", "--json=compact"],
+    "minimal": ["--logo", "none", "--no-color", "--only", "os,kernel,cpu,ram"],
     "all-warm": ["--logo", "none", "--no-color", "--all", "--no-network"],
 }
 

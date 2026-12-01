@@ -26,11 +26,13 @@ v3 is Rust-native and aimed at quick startup with practical modules.
 
 | Command | Median | Min |
 |---|---:|---:|
-| `nullfetch --no-color --logo none` (8 default fields) | 4.1 ms | 3.8 ms |
-| `nullfetch --only os,kernel,cpu,ram --no-color --logo none` | 1.1 ms | 1.0 ms |
+| `nullfetch --no-color --logo none` (8 default fields) | 2.4 ms | 2.1 ms |
+| `nullfetch --no-color --logo none --json` | 2.4 ms | 2.1 ms |
+| `nullfetch --only os,kernel,cpu,ram --no-color --logo none` | 2.4 ms | 2.1 ms |
+| `nullfetch --all --no-network --no-color --logo none` (warm cache) | 3.6 ms | 3.4 ms |
 | `fastfetch --logo none` | 8.0 ms | 7.3 ms |
 
-Results depend on hardware, OS, cache, and selected modules.
+Results depend on hardware, OS, cache, and selected modules. v3.2 avoids spawning `stty` and caches `/etc/os-release`, which cuts several milliseconds on terminals where process creation is expensive.
 
 ## Install
 
@@ -125,7 +127,9 @@ nullfetch
 nullfetch --all
 nullfetch --only cpu,ram,temperature
 nullfetch --preset dev
+nullfetch --explain
 nullfetch --format json
+nullfetch --json=compact
 nullfetch --format markdown --only os,cpu,ram
 nullfetch --oneline
 nullfetch --doctor
@@ -174,30 +178,98 @@ Example:
 
 ## Config
 
-Config path: `~/.config/nullfetch/config.json` / `config.jsonc` (or `$XDG_CONFIG_HOME/...` on Unix; `%APPDATA%\nullfetch\...` on Windows).
+Config path: `~/.config/nullfetch/config.json` / `config.jsonc` (or `$XDG_CONFIG_HOME/...` on Unix; `%APPDATA%\nullfetch\...` on Windows). Set `NULLFETCH_CONFIG` or `--config FILE` to use another file.
 
 ```bash
-nullfetch --gen-config
-nullfetch --show-config
+nullfetch --gen-config            # write a commented example
+nullfetch --show-config           # show the merged config
+nullfetch --explain               # show effective settings + where they came from
 nullfetch --set theme=gruvbox
+nullfetch --set bar.width=18
+nullfetch --set presets.tiny.logo=none
 nullfetch --reset-config
 ```
 
-JSONC is supported. Modules can be strings or objects:
+JSONC is supported (comments and trailing commas). Settings can be top-level or grouped under `settings`; top-level keys win. Unknown keys are ignored so newer configs do not break older binaries. Modules can be strings or objects:
 
 ```jsonc
 {
+  // Inherit a base file first; this file wins.
+  "include": ["./base.jsonc", "~/themes/nord"],
+
   "modules": [
     "os",
-    { "type": "cpu", "key": "CPU", "format": "{value}", "keyColor": "#7aa2f7" },
-    { "type": "command:git:git branch --show-current", "key": "Git" }
+    {
+      "type": "cpu",
+      "key": "CPU",
+      "format": "{vendor} {model} · {physical_cores}c/{cores}t",
+      "prefix": "  ",
+      "keyColor": "#7aa2f7",
+      "valueColor": "#c0caf5",
+      "align": "right",
+      "maxWidth": 90
+    },
+    { "type": "command:git:git branch --show-current", "key": "Git" },
+    { "type": "battery", "hide": true }
   ]
 }
 ```
 
+### Module options
+
+| Key | Meaning |
+| --- | --- |
+| `type` | Module name, layout item, or `command:<name>:<command>` |
+| `key` / `label` | Label shown before the value |
+| `format` / `template` | Template using `{value}`/`{text}` and rich fields |
+| `prefix`, `suffix` | Literal text around the whole line |
+| `separator` | Per-module key/value separator |
+| `keyColor`, `valueColor` | Hex or named colors |
+| `align` | `left`, `right` (default) or `auto` |
+| `maxWidth` | Truncate the rendered line |
+| `hide` / `hidden` / `enabled: false` | Temporarily skip a module |
+
+### Includes, presets and environment
+
+`include`/`extends` accepts a string or an array. Relative paths resolve from the including file; objects are deep-merged and later files win.
+
+Presets are named config overlays:
+
+```jsonc
+{
+  "presets": {
+    "minimal": { "logo": "none", "modules": ["os", "kernel", "cpu", "ram"] },
+    "laptop": { "modules": ["user", "os", "cpu", "ram", "battery", "network"] }
+  }
+}
+```
+
+```bash
+nullfetch --preset laptop        # built-in presets still work
+NULLFETCH_PRESET=laptop nullfetch
+```
+
+Environment overrides sit between the config file and CLI flags, so CLI always wins:
+
+```bash
+NULLFETCH_THEME=matrix NULLFETCH_LOGO=none nullfetch
+NULLFETCH_NO_COLOR=1 NULLFETCH_FORMAT=oneline nullfetch
+NULLFETCH_NO_NETWORK=1 nullfetch --all
+```
+
+Supported: `NULLFETCH_CONFIG`, `NULLFETCH_THEME`, `NULLFETCH_LOGO`, `NULLFETCH_COLOR`, `NULLFETCH_ACCENT`, `NULLFETCH_SEPARATOR`, `NULLFETCH_FORMAT`, `NULLFETCH_PRESET`, `NULLFETCH_IMAGE`, `NULLFETCH_IMAGE_MODE`, `NULLFETCH_IMAGE_POSITION`, `NULLFETCH_BAR_STYLE`, `NULLFETCH_BAR_WIDTH`, `NULLFETCH_CACHE_TTL`, `NULLFETCH_NO_COLOR`, `NULLFETCH_NO_LOGO`, `NULLFETCH_NO_CACHE`, `NULLFETCH_NO_NETWORK`, `NULLFETCH_COMPACT`, `NULLFETCH_ASCII`, `NULLFETCH_ONELINE`, `NULLFETCH_ALL`, `NULLFETCH_TIMING`.
+
 ## Output formats
 
 `text`, `json`, `csv`, `markdown`, `oneline`.
+
+`--json` keeps the practical v1.9 shape. Additional modes:
+
+```bash
+nullfetch --json=compact     # one line, script friendly
+nullfetch --json=detailed    # all rich fields + "schemaVersion": 1
+nullfetch --json-pretty      # same as --json
+```
 
 ## Images / logos
 
@@ -218,7 +290,7 @@ python3 -m pytest -q --ignore=nullfetch --ignore=target
 python3 scripts/bench.py --runs 15
 ```
 
-`scripts/bench.py` reports median/min startup time for the default view, compact JSON, and the full warm-cache view. Use `--fastfetch` to include a local `fastfetch` comparison when it is installed.
+`scripts/bench.py` reports median/min startup time for the default view, JSON, minimal fields, and the full warm-cache view. Use `--fastfetch` to include a local `fastfetch` comparison when it is installed.
 
 ## License
 

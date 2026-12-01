@@ -1,7 +1,13 @@
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
-pub fn logos() -> Vec<(&'static str, &'static str)> {
-    vec![
+static LOGOS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+static ALIASES: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+static DISTRO_COLORS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+
+pub fn logos() -> &'static [(&'static str, &'static str)] {
+    LOGOS.get_or_init(|| {
+        vec![
         (
             "void",
             "      ________________\n     /                \\\n    /                  \\\n   /                    \\\n  /       ________       \\\n /_______|        |_______\\\n _________  V0ID   ________\n \\       |________|       /\n  \\                      /\n   \\                    /\n    \\                  /\n     \\________________/",
@@ -98,31 +104,34 @@ pub fn logos() -> Vec<(&'static str, &'static str)> {
             "moon",
             "        _____\n      .'     '.\n     /  .-.    \\\n    |  (   )   |\n     \\  '-'   /\n      '.____.'",
         ),
-    ]
+        ]
+    })
 }
 
-pub fn aliases() -> HashMap<&'static str, &'static str> {
-    HashMap::new()
+pub fn aliases() -> &'static HashMap<&'static str, &'static str> {
+    ALIASES.get_or_init(HashMap::new)
 }
 
-pub fn distro_colors() -> HashMap<&'static str, &'static str> {
-    let mut m = HashMap::new();
-    for (k, v) in [
-        ("arch", "cyan"),
-        ("ubuntu", "orange"),
-        ("debian", "red"),
-        ("fedora", "blue"),
-        ("mint", "green"),
-        ("nixos", "cyan"),
-        ("gentoo", "magenta"),
-        ("void", "green"),
-        ("alpine", "blue"),
-        ("opensuse", "green"),
-        ("linux", "white"),
-        ("windows", "blue"),
-        ("macos", "white"),
-    ] {
-        m.insert(k, v);
-    }
-    m
+pub fn distro_colors() -> &'static HashMap<&'static str, &'static str> {
+    DISTRO_COLORS.get_or_init(|| {
+        let mut m = HashMap::new();
+        for (k, v) in [
+            ("arch", "cyan"),
+            ("ubuntu", "orange"),
+            ("debian", "red"),
+            ("fedora", "blue"),
+            ("mint", "green"),
+            ("nixos", "cyan"),
+            ("gentoo", "magenta"),
+            ("void", "green"),
+            ("alpine", "blue"),
+            ("opensuse", "green"),
+            ("linux", "white"),
+            ("windows", "blue"),
+            ("macos", "white"),
+        ] {
+            m.insert(k, v);
+        }
+        m
+    })
 }

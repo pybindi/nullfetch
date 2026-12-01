@@ -1,6 +1,6 @@
 # Template file for 'nullfetch'
 pkgname=nullfetch
-version=3.0.0
+version=3.2.0
 revision=1
 build_style=cargo
 short_desc="Fast system fetch tool"

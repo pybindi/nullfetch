@@ -1,13 +1,13 @@
 pkgbase = nullfetch
 	pkgdesc = Fast system fetch tool written in Rust
-	pkgver = 3.1.0
+	pkgver = 3.2.0
 	pkgrel = 1
 	url = https://github.com/pybindi/nullfetch
 	arch = x86_64
 	license = MIT
 	makedepends = cargo
 	depends = gcc-libs
-	source = nullfetch-3.1.0.tar.gz::https://github.com/pybindi/nullfetch/archive/refs/tags/v3.1.0.tar.gz
+	source = nullfetch-3.2.0.tar.gz::https://github.com/pybindi/nullfetch/archive/refs/tags/v3.2.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = nullfetch

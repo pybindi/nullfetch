@@ -1,3 +1,14 @@
+nullfetch (3.2.0) unstable; urgency=medium
+
+  * Config v2: includes/extends, presets, settings block, env overrides.
+  * Per-module prefix/suffix, value colors, alignment, maxWidth and hiding.
+  * Add --explain and dotted --set paths; tolerate unknown config keys.
+  * Add --json=compact and --json=detailed with schemaVersion.
+  * Avoid spawning stty; use terminal ioctl and cache /etc/os-release.
+  * Collect aliased modules once, start slow modules first, inline tiny jobs.
+
+ -- pybindi <322216534+pybindi@users.noreply.github.com>  Tue, 01 Dec 2026 20:30:00 +0000
+
 nullfetch (3.0.0) unstable; urgency=medium
 
   * Rust core for fast startup and module collection.

@@ -28,6 +28,11 @@ pub fn config_path(override_path: Option<&str>) -> PathBuf {
     if let Some(p) = override_path {
         return expand_path(p);
     }
+    if let Ok(p) = std::env::var("NULLFETCH_CONFIG")
+        && !p.is_empty()
+    {
+        return expand_path(&p);
+    }
     config_home().join("nullfetch").join("config.json")
 }
 
@@ -163,60 +168,207 @@ pub fn strip_jsonc(input: &str) -> String {
     cleaned
 }
 
-pub fn load_config(path: &Path) -> Result<Value, String> {
-    let mut p = path.to_path_buf();
-    if !p.exists() {
-        let jsonc = p.with_extension("jsonc");
-        let json = p.with_extension("json");
-        if jsonc.exists() {
-            p = jsonc;
-        } else if json.exists() {
-            p = json;
-        } else if let Some(legacy) = legacy_config_path(None) {
-            p = legacy;
-        }
-    }
-    match fs::read_to_string(&p) {
-        Ok(s) => {
-            let stripped = strip_jsonc(&s);
-            if stripped.trim().is_empty() {
-                return Ok(json!({}));
+/// Recursively merge `over` into `base`. Objects are merged key by key;
+/// everything else (including arrays) is replaced by the newer value.
+pub fn deep_merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base_map), Value::Object(over_map)) => {
+            for (k, v) in over_map {
+                match base_map.get_mut(&k) {
+                    Some(slot) => deep_merge(slot, v),
+                    None => {
+                        base_map.insert(k, v);
+                    }
+                }
             }
-            serde_json::from_str(&stripped).map_err(|e| {
-                format!(
-                    "cannot load config {}: {}; use --reset-config",
-                    p.display(),
-                    e
-                )
-            })
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
-        Err(e) => Err(format!(
-            "cannot load config {}: {}; use --reset-config",
-            p.display(),
-            e
-        )),
+        (base, over) => *base = over,
     }
 }
 
-pub fn write_config(path: &Path, data: &Value) -> Result<(), String> {
+pub fn resolved_path(path: &Path) -> PathBuf {
+    resolve_existing(path)
+}
+
+fn resolve_existing(path: &Path) -> PathBuf {
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    // A path without an extension may refer to either JSONC or JSON.
+    if path.extension().is_none() {
+        let jsonc = path.with_extension("jsonc");
+        if jsonc.exists() {
+            return jsonc;
+        }
+        let json = path.with_extension("json");
+        if json.exists() {
+            return json;
+        }
+    }
+    if path.extension().and_then(|e| e.to_str()) == Some("json") {
+        let jsonc = path.with_extension("jsonc");
+        if jsonc.exists() {
+            return jsonc;
+        }
+    }
+    path.to_path_buf()
+}
+
+fn includes_of(v: &Value) -> Result<Vec<String>, String> {
+    let raw = v.get("include").or_else(|| v.get("extends"));
+    let Some(raw) = raw else {
+        return Ok(vec![]);
+    };
+    let items = match raw {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => {
+            let mut out = vec![];
+            for item in a {
+                let Some(s) = item.as_str() else {
+                    return Err("config 'include' entries must be strings".into());
+                };
+                out.push(s.to_string());
+            }
+            out
+        }
+        _ => return Err("config 'include' must be a string or an array of strings".into()),
+    };
+    Ok(items)
+}
+
+fn expand_include(raw: &str, parent: &Path) -> PathBuf {
+    let p = expand_path(raw);
+    if p.is_absolute() {
+        p
+    } else {
+        parent.parent().unwrap_or_else(|| Path::new(".")).join(p)
+    }
+}
+
+fn load_inner(
+    path: &Path,
+    visited: &mut Vec<PathBuf>,
+    allow_missing: bool,
+) -> Result<Value, String> {
+    let resolved = resolve_existing(path);
+    if !resolved.exists() {
+        if allow_missing {
+            return Ok(json!({}));
+        }
+        return Err(format!("included config not found: {}", resolved.display()));
+    }
+    let canonical = fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+    if visited.contains(&canonical) {
+        return Err(format!(
+            "config include cycle detected at {}",
+            resolved.display()
+        ));
+    }
+    if visited.len() >= 16 {
+        return Err("config include depth exceeds 16 levels".into());
+    }
+    let text = fs::read_to_string(&resolved).map_err(|e| {
+        format!(
+            "cannot load config {}: {}; use --reset-config",
+            resolved.display(),
+            e
+        )
+    })?;
+    let current: Value = if text.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(&strip_jsonc(&text)).map_err(|e| {
+            format!(
+                "cannot load config {}: {}; use --reset-config",
+                resolved.display(),
+                e
+            )
+        })?
+    };
+    let includes = includes_of(&current)?;
+
+    visited.push(canonical);
+    let mut merged = json!({});
+    for inc in includes {
+        let inc_path = expand_include(&inc, &resolved);
+        let inc_value = load_inner(&inc_path, visited, false)?;
+        deep_merge(&mut merged, inc_value);
+    }
+    deep_merge(&mut merged, current);
+    visited.pop();
+    Ok(merged)
+}
+
+pub fn load_config(path: &Path) -> Result<Value, String> {
+    let mut visited = Vec::new();
+    let mut value = load_inner(path, &mut visited, true)?;
+    if let Some(legacy) = legacy_config_path(None)
+        && value.as_object().is_some_and(|o| o.is_empty())
+        && legacy != path
+    {
+        value = load_inner(&legacy, &mut visited, true)?;
+    }
+    Ok(value)
+}
+
+fn write_text(path: &Path, body: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("tmp");
-    let body = serde_json::to_string_pretty(data).map_err(|e| e.to_string())? + "\n";
     fs::write(&tmp, body).map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-pub fn default_config() -> Value {
-    json!({
-        "$schema": "https://raw.githubusercontent.com/pybindi/nullfetch/main/schema.json",
-        "logo": "auto",
-        "theme": "default",
-        "color": "auto",
-        "separator": ": ",
-        "bar": { "style": "blocks", "width": 12 },
-        "modules": ["user","host","os","kernel","cpu","gpu","ram","disk"]
-    })
+pub fn write_config(path: &Path, data: &Value) -> Result<(), String> {
+    let body = serde_json::to_string_pretty(data).map_err(|e| e.to_string())? + "\n";
+    write_text(path, &body)
 }
+
+pub fn write_example(path: &Path) -> Result<(), String> {
+    write_text(path, EXAMPLE_CONFIG)
+}
+
+pub const EXAMPLE_CONFIG: &str = r##"{
+  // nullfetch configuration (JSON with comments).
+  // Docs: https://github.com/pybindi/nullfetch#config
+  "$schema": "https://raw.githubusercontent.com/pybindi/nullfetch/main/schema.json",
+
+  // Inherit settings from other files. Later files win; this file wins over all.
+  // Relative paths are resolved from this file. `~` is expanded.
+  // "include": ["~/.config/nullfetch/base.jsonc", "themes/nord"],
+
+  "logo": "auto",          // logo name, "auto" or "none"
+  "theme": "default",      // default mono light neon dark nord gruvbox dracula tokyo solarized matrix
+  "color": "auto",         // auto always never
+  "accent": "#7aa2f7",     // optional accent (hex or named color)
+  "separator": ": ",
+  "compact": false,
+  "ascii": false,
+  "bar": { "style": "blocks", "width": 12 },
+
+  // Visible modules, in order. Strings are shortcuts for {"type": "..."}.
+  "modules": [
+    "user",
+    "host",
+    "os",
+    "kernel",
+    "cpu",
+    "gpu",
+    "ram",
+    "disk"
+  ],
+
+  // Reusable presets: use with --preset NAME or NULLFETCH_PRESET=NAME.
+  // A preset is merged over this file before command-line arguments are applied.
+  "presets": {
+    "quick": {
+      "logo": "none",
+      "modules": ["os", "kernel", "cpu", "ram"]
+    },
+    "laptop": {
+      "modules": ["user", "host", "os", "kernel", "cpu", "gpu", "ram", "battery", "network", "display"]
+    }
+  }
+}
+"##;

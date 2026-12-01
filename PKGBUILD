@@ -1,6 +1,6 @@
 # Maintainer: pybindi <322216534+pybindi@users.noreply.github.com>
 pkgname=nullfetch
-pkgver=3.1.0
+pkgver=3.2.0
 pkgrel=1
 pkgdesc="Fast system fetch tool written in Rust"
 arch=('x86_64')

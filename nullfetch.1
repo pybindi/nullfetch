@@ -1,4 +1,4 @@
-.TH NULLFETCH 1 "2026-11-27" "nullfetch 3.1.0" "User Commands"
+.TH NULLFETCH 1 "2026-12-01" "nullfetch 3.2.0" "User Commands"
 .SH NAME
 nullfetch \- fast system fetch tool written in Rust
 .SH SYNOPSIS
@@ -62,7 +62,7 @@ Visual theme: \fIdefault\fR, \fImono\fR, \fIlight\fR, \fIneon\fR, \fIdark\fR,
 \fInord\fR, \fIgruvbox\fR, \fIdracula\fR, \fItokyo\fR, \fIsolarized\fR, \fImatrix\fR.
 .TP
 .BR \-\-preset " " \fINAME\fR
-Preset module set: \fIminimal\fR, \fIfull\fR, \fIdev\fR, \fIserver\fR.
+Preset module set: built-in \fIminimal\fR, \fIfull\fR, \fIdev\fR, \fIserver\fR, or a name from the config \fBpresets\fR object.
 .TP
 .B \-\-compact
 Use a tighter layout.
@@ -76,8 +76,17 @@ Comma-separated fields/modules to display.
 .BR \-\-format " " \fIFORMAT\fR
 \fItext\fR, \fIjson\fR, \fIcsv\fR, \fImarkdown\fR, \fIoneline\fR.
 .TP
-.B \-\-json
-Shortcut for \fB--format json\fR.
+.BI \-\-json[=MODE]
+JSON output. MODE is \fIpretty\fR (default), \fIcompact\fR, or \fIdetailed\fR.
+.TP
+.B \-\-json\-compact
+Single-line JSON.
+.TP
+.B \-\-json\-detailed
+Rich JSON with \fBschemaVersion\fR.
+.TP
+.B \-\-json\-pretty
+Pretty JSON (same as \fB--json\fR).
 .TP
 .B \-\-oneline
 Shortcut for \fB--format oneline\fR.
@@ -105,6 +114,9 @@ Print collection timing to stderr.
 .TP
 .B \-\-doctor
 Print diagnostics.
+.TP
+.B \-\-explain
+Show effective settings, their source (default/config/env/cli), and resolved modules.
 .TP
 .B \-\-list\-fields
 List available module fields.
@@ -137,7 +149,7 @@ Write an example config file.
 Write an example config file (alias of init-config).
 .TP
 .BR \-\-set " " \fIKEY=VALUE\fR
-Change one value in the saved config.
+Change one value in the saved config. Dotted paths are supported, e.g. \fBbar.width=18\fR.
 .TP
 .B \-\-ascii
 Use ASCII-only bars/separators.
@@ -152,13 +164,19 @@ Extra: \fBarch uptime boot_time loadavg cpu_cores swap disks network local_ip pu
 Rich modules (for example \fBcpu\fR, \fBgpu\fR, \fBram\fR, \fBdisk\fR, \fBdisplay\fR, \fBnetwork\fR, \fBbattery\fR, \fBtheme\fR) expose named fields in JSON output and in module \fBformat\fR templates, such as \fB{vendor}\fR, \fB{cores}\fR, \fB{refresh_hz}\fR, or \fB{health}\fR. Availability depends on the platform.
 .SH CONFIG
 Default config path: \fB~/.config/nullfetch/config.json\fR (JSON/JSONC supported).
+Set \fBNULLFETCH_CONFIG\fR or \fB--config\fR to override it.
+Settings may be top-level or grouped under \fBsettings\fR; unknown keys are ignored.
+Use \fBinclude\fR/\fBextends\fR to inherit files, \fBpresets\fR for named overlays,
+and \fBNULLFETCH_*\fR environment variables for one-shot overrides.
 Modules can be strings or objects:
 .PP
 .nf
 {
   "modules": [
     "os",
-    { "type": "cpu", "key": "CPU", "format": "{name} ({cores})", "keyColor": "#7aa2f7" },
+    { "type": "cpu", "key": "CPU", "format": "{name} ({cores})",
+    "keyColor": "#7aa2f7", "valueColor": "#c0caf5",
+    "prefix": "  ", "align": "right", "maxWidth": 90 },
     "separator",
     { "type": "custom", "format": "hello" }
   ]
@@ -167,7 +185,7 @@ Modules can be strings or objects:
 .SH FILES
 .TP
 .I ~/.config/nullfetch/config.json
-Default configuration file.
+Default configuration file (or config.jsonc).
 .TP
 .I ~/.cache/nullfetch/
 Cache directory for slow module values.
@@ -179,8 +197,11 @@ Use development preset.
 .B nullfetch --only cpu,ram,command:git:git\\ branch\\ --show-current
 Show selected fields including a command module.
 .TP
-.B nullfetch --gen-config ~/.config/nullfetch/config.jsonc
-Write a starter JSONC config.
+.B nullfetch --gen-config ~/.config/nullfetch/config.json
+Write a commented starter config.
+.TP
+.B nullfetch --explain
+Show which layer supplied each effective setting.
 .SH EXIT STATUS
 .TP
 .B 0

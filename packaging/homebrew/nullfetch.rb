@@ -1,7 +1,7 @@
 class Nullfetch < Formula
   desc "Fast system fetch tool"
   homepage "https://github.com/pybindi/nullfetch"
-  url "https://github.com/pybindi/nullfetch/archive/refs/tags/v3.0.0.tar.gz"
+  url "https://github.com/pybindi/nullfetch/archive/refs/tags/v3.2.0.tar.gz"
   sha256 "REPLACE_WITH_RELEASE_SHA256"
   license "MIT"
 
