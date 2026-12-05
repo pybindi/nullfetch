@@ -1995,8 +1995,13 @@ fn main() -> ExitCode {
     let started = Instant::now();
     // Field-level data is only observable through full JSON or a `{field}`
     // template; plain/default output can skip the expensive optional probes.
-    let needs_fields = if opts.format == "json" {
-        opts.json_mode == "detailed" || !json_default_shape(&specs)
+    let needs_fields = if opts.json {
+        let mode = if opts.json_mode.is_empty() {
+            "pretty"
+        } else {
+            &opts.json_mode
+        };
+        mode == "detailed" || !json_default_shape(&specs)
     } else {
         specs.iter().any(|s| s.format.is_some())
     };

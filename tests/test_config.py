@@ -124,6 +124,12 @@ def test_module_format_keeps_extra_fields(tmp_path):
     assert "cores /" in r.stdout
 
 
+def test_json_only_cpu_keeps_extras():
+    r = run("--only", "cpu", "--logo", "none", "--json")
+    assert r.returncode == 0, r.stderr
+    assert "vendor" in json.loads(r.stdout)["cpu"]
+
+
 def test_detailed_json_keeps_extras():
     has_thermal = any(
         os.path.exists(p)

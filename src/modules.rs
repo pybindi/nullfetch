@@ -2293,116 +2293,115 @@ fn cpu_temp_linux() -> String {
 fn deep_cpu() -> Value {
     let base = info_cpu();
     let mut extra: Vec<(&str, String)> = vec![];
-    if cfg!(target_os = "linux") {
-        let s = read("/proc/cpuinfo");
-        for (src, dst) in [
-            ("vendor_id", "vendor"),
-            ("cpu family", "family"),
-            ("model", "model"),
-            ("stepping", "stepping"),
-            ("cache size", "cache"),
-        ] {
-            let v = info_kv(&s, src);
-            if !v.is_empty() {
-                extra.push((dst, v));
+    // Extras are only exposed through JSON or `{field}` templates.
+    if fields_needed() {
+        if cfg!(target_os = "linux") {
+            let s = read("/proc/cpuinfo");
+            for (src, dst) in [
+                ("vendor_id", "vendor"),
+                ("cpu family", "family"),
+                ("model", "model"),
+                ("stepping", "stepping"),
+                ("cache size", "cache"),
+            ] {
+                let v = info_kv(&s, src);
+                if !v.is_empty() {
+                    extra.push((dst, v));
+                }
+            }
+            let mut ids = std::collections::BTreeSet::new();
+            for line in s.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim() == "core id"
+                    && let Ok(n) = v.trim().parse::<u32>()
+                {
+                    ids.insert(n);
+                }
+            }
+            if !ids.is_empty() {
+                extra.push(("physical_cores", ids.len().to_string()));
+            }
+            let maxf = read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")
+                .trim()
+                .parse::<f64>()
+                .unwrap_or(0.0)
+                / 1_000_000.0;
+            if maxf > 0.0 {
+                extra.push(("freq_max_ghz", format!("{maxf:.2}")));
+            }
+            let load = read("/proc/loadavg")
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if !load.is_empty() {
+                extra.push(("load", load));
+            }
+            let temp = cpu_temp_linux();
+            if !temp.is_empty() {
+                extra.push(("temp_c", temp));
             }
         }
-        let mut ids = std::collections::BTreeSet::new();
-        for line in s.lines() {
-            if let Some((k, v)) = line.split_once(':')
-                && k.trim() == "core id"
-                && let Ok(n) = v.trim().parse::<u32>()
+        if cfg!(target_os = "macos") {
+            let out = cmd(
+                "sysctl",
+                &[
+                    "-n",
+                    "machdep.cpu.vendor",
+                    "hw.model",
+                    "hw.l1dcachesize",
+                    "hw.l2cachesize",
+                    "hw.l3cachesize",
+                    "machdep.cpu.features",
+                ],
+            );
+            let lines: Vec<&str> = out.lines().collect();
+            if let Some(v) = lines.first() {
+                extra.push(("vendor", v.to_string()));
+            }
+            if let Some(v) = lines.get(1) {
+                extra.push(("model", v.to_string()));
+            }
+            if let Some(v) = lines.get(2) {
+                extra.push(("l1_cache", v.to_string()));
+            }
+            if let Some(v) = lines.get(3) {
+                extra.push(("l2_cache", v.to_string()));
+            }
+            if let Some(v) = lines.get(4) {
+                extra.push(("l3_cache", v.to_string()));
+            }
+            if let Some(v) = lines.get(5) {
+                extra.push(("features", v.chars().take(120).collect()));
+            }
+        }
+        if cfg!(target_os = "windows") {
+            let out = cmd(
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "$p=gcim Win32_Processor|select -First 1; \"$($p.Manufacturer)|$($p.NumberOfCores)|$($p.L3CacheSize)|$($p.MaxClockSpeed)\"",
+                ],
+            );
+            let p: Vec<&str> = out.split('|').collect();
+            if let Some(v) = p.first() {
+                extra.push(("vendor", v.to_string()));
+            }
+            if let Some(v) = p.get(1) {
+                extra.push(("physical_cores", v.to_string()));
+            }
+            if let Some(v) = p.get(2)
+                && *v != "0"
             {
-                ids.insert(n);
+                extra.push(("cache_kb", v.to_string()));
             }
-        }
-        if !ids.is_empty() {
-            extra.push(("physical_cores", ids.len().to_string()));
-        }
-        let maxf = read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")
-            .trim()
-            .parse::<f64>()
-            .unwrap_or(0.0)
-            / 1_000_000.0;
-        if maxf > 0.0 {
-            extra.push(("freq_max_ghz", format!("{maxf:.2}")));
-        }
-        let load = read("/proc/loadavg")
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_string();
-        if !load.is_empty() {
-            extra.push(("load", load));
-        }
-        let temp = if fields_needed() {
-            cpu_temp_linux()
-        } else {
-            String::new()
-        };
-        if !temp.is_empty() {
-            extra.push(("temp_c", temp));
-        }
-    }
-    if cfg!(target_os = "macos") {
-        let out = cmd(
-            "sysctl",
-            &[
-                "-n",
-                "machdep.cpu.vendor",
-                "hw.model",
-                "hw.l1dcachesize",
-                "hw.l2cachesize",
-                "hw.l3cachesize",
-                "machdep.cpu.features",
-            ],
-        );
-        let lines: Vec<&str> = out.lines().collect();
-        if let Some(v) = lines.first() {
-            extra.push(("vendor", v.to_string()));
-        }
-        if let Some(v) = lines.get(1) {
-            extra.push(("model", v.to_string()));
-        }
-        if let Some(v) = lines.get(2) {
-            extra.push(("l1_cache", v.to_string()));
-        }
-        if let Some(v) = lines.get(3) {
-            extra.push(("l2_cache", v.to_string()));
-        }
-        if let Some(v) = lines.get(4) {
-            extra.push(("l3_cache", v.to_string()));
-        }
-        if let Some(v) = lines.get(5) {
-            extra.push(("features", v.chars().take(120).collect()));
-        }
-    }
-    if cfg!(target_os = "windows") {
-        let out = cmd(
-            "powershell",
-            &[
-                "-NoProfile",
-                "-Command",
-                "$p=gcim Win32_Processor|select -First 1; \"$($p.Manufacturer)|$($p.NumberOfCores)|$($p.L3CacheSize)|$($p.MaxClockSpeed)\"",
-            ],
-        );
-        let p: Vec<&str> = out.split('|').collect();
-        if let Some(v) = p.first() {
-            extra.push(("vendor", v.to_string()));
-        }
-        if let Some(v) = p.get(1) {
-            extra.push(("physical_cores", v.to_string()));
-        }
-        if let Some(v) = p.get(2)
-            && *v != "0"
-        {
-            extra.push(("cache_kb", v.to_string()));
-        }
-        if let Some(v) = p.get(3)
-            && let Ok(mhz) = v.trim().parse::<f64>()
-            && mhz > 0.0
-        {
-            extra.push(("freq_ghz", format!("{:.2}", mhz / 1000.0)));
+            if let Some(v) = p.get(3)
+                && let Ok(mhz) = v.trim().parse::<f64>()
+                && mhz > 0.0
+            {
+                extra.push(("freq_ghz", format!("{:.2}", mhz / 1000.0)));
+            }
         }
     }
     with_fields(base, &extra)
@@ -2546,67 +2545,70 @@ fn trim_pci(s: &str) -> String {
 fn deep_ram() -> Value {
     let base = ram();
     let mut extra: Vec<(&str, String)> = vec![];
-    if cfg!(target_os = "linux") {
-        let m = meminfo_kb();
-        for (k, dst) in [
-            ("MemFree", "free"),
-            ("Buffers", "buffers"),
-            ("Cached", "cached"),
-            ("SReclaimable", "reclaimable"),
-            ("SwapTotal", "swap_total"),
-            ("SwapFree", "swap_free"),
-            ("Committed_AS", "committed"),
-        ] {
-            if let Some(v) = m.get(k) {
-                extra.push((dst, format!("{:.1}", *v as f64 / 1024.0 / 1024.0)));
+    // Extras are only exposed through JSON or `{field}` templates.
+    if fields_needed() {
+        if cfg!(target_os = "linux") {
+            let m = meminfo_kb();
+            for (k, dst) in [
+                ("MemFree", "free"),
+                ("Buffers", "buffers"),
+                ("Cached", "cached"),
+                ("SReclaimable", "reclaimable"),
+                ("SwapTotal", "swap_total"),
+                ("SwapFree", "swap_free"),
+                ("Committed_AS", "committed"),
+            ] {
+                if let Some(v) = m.get(k) {
+                    extra.push((dst, format!("{:.1}", *v as f64 / 1024.0 / 1024.0)));
+                }
+            }
+            if let Some(v) = m.get("MemTotal") {
+                extra.push(("total", format!("{:.1}", *v as f64 / 1024.0 / 1024.0)));
             }
         }
-        if let Some(v) = m.get("MemTotal") {
-            extra.push(("total", format!("{:.1}", *v as f64 / 1024.0 / 1024.0)));
-        }
-    }
-    if cfg!(target_os = "macos") {
-        let vm = cmd("vm_stat", &[]);
-        for (k, dst) in [
-            ("Pages free", "free_pages"),
-            ("Pages inactive", "inactive_pages"),
-            ("Pages speculative", "speculative_pages"),
-        ] {
-            let v = info_kv(&vm, k);
-            if !v.is_empty() {
-                extra.push((dst, v));
+        if cfg!(target_os = "macos") {
+            let vm = cmd("vm_stat", &[]);
+            for (k, dst) in [
+                ("Pages free", "free_pages"),
+                ("Pages inactive", "inactive_pages"),
+                ("Pages speculative", "speculative_pages"),
+            ] {
+                let v = info_kv(&vm, k);
+                if !v.is_empty() {
+                    extra.push((dst, v));
+                }
+            }
+            let total = cmd("sysctl", &["-n", "hw.memsize"])
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(0)
+                / 1024;
+            if total > 0 {
+                extra.push(("total", kb_gib(total)));
+            }
+            let sw = cmd("sysctl", &["-n", "vm.swapusage"]);
+            if !sw.is_empty() {
+                extra.push(("swap", sw));
             }
         }
-        let total = cmd("sysctl", &["-n", "hw.memsize"])
-            .trim()
-            .parse::<u64>()
-            .unwrap_or(0)
-            / 1024;
-        if total > 0 {
-            extra.push(("total", kb_gib(total)));
-        }
-        let sw = cmd("sysctl", &["-n", "vm.swapusage"]);
-        if !sw.is_empty() {
-            extra.push(("swap", sw));
-        }
-    }
-    if cfg!(target_os = "windows") {
-        let out = cmd(
-            "powershell",
-            &[
-                "-NoProfile",
-                "-Command",
-                "$m=gcim Win32_PhysicalMemory; \"$($m.Count)|$(($m|measure-object -Property Speed -Maximum).Maximum)\"",
-            ],
-        );
-        let p: Vec<&str> = out.split('|').collect();
-        if let Some(v) = p.first() {
-            extra.push(("modules", v.to_string()));
-        }
-        if let Some(v) = p.get(1)
-            && *v != "0"
-        {
-            extra.push(("speed_mhz", v.to_string()));
+        if cfg!(target_os = "windows") {
+            let out = cmd(
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    "$m=gcim Win32_PhysicalMemory; \"$($m.Count)|$(($m|measure-object -Property Speed -Maximum).Maximum)\"",
+                ],
+            );
+            let p: Vec<&str> = out.split('|').collect();
+            if let Some(v) = p.first() {
+                extra.push(("modules", v.to_string()));
+            }
+            if let Some(v) = p.get(1)
+                && *v != "0"
+            {
+                extra.push(("speed_mhz", v.to_string()));
+            }
         }
     }
     with_fields(base, &extra)
@@ -2638,60 +2640,63 @@ fn unescape_mount(s: &str) -> String {
 fn deep_disk_path(path: &str) -> Value {
     let base = disk_path(path);
     let mut extra = vec![("mount", path.to_string())];
-    if cfg!(target_os = "linux") {
-        let (fstype, opts) = fs_for_mount(path);
-        if !fstype.is_empty() {
-            extra.push(("fs", fstype));
-        }
-        if !opts.is_empty() {
-            extra.push((
-                "options",
-                opts.split(',').take(8).collect::<Vec<_>>().join(","),
-            ));
-            if opts.split(',').any(|x| x == "ro") {
-                extra.push(("read_only", "yes".into()));
+    // Extras are only exposed through JSON or `{field}` templates.
+    if fields_needed() {
+        if cfg!(target_os = "linux") {
+            let (fstype, opts) = fs_for_mount(path);
+            if !fstype.is_empty() {
+                extra.push(("fs", fstype));
+            }
+            if !opts.is_empty() {
+                extra.push((
+                    "options",
+                    opts.split(',').take(8).collect::<Vec<_>>().join(","),
+                ));
+                if opts.split(',').any(|x| x == "ro") {
+                    extra.push(("read_only", "yes".into()));
+                }
+            }
+            let mounts = read("/proc/mounts");
+            for line in mounts.lines() {
+                let p: Vec<&str> = line.split_whitespace().collect();
+                if p.len() >= 3 && p[1] == path {
+                    extra.push(("source", p[0].to_string()));
+                    break;
+                }
             }
         }
-        let mounts = read("/proc/mounts");
-        for line in mounts.lines() {
-            let p: Vec<&str> = line.split_whitespace().collect();
-            if p.len() >= 3 && p[1] == path {
-                extra.push(("source", p[0].to_string()));
-                break;
+        if cfg!(target_os = "macos") {
+            let out = cmd("df", &["-Tk", path]);
+            let lines: Vec<&str> = out.lines().collect();
+            if let Some(p) = lines.get(1) {
+                let v: Vec<&str> = p.split_whitespace().collect();
+                if let Some(f) = v.get(6) {
+                    extra.push(("fs", f.to_string()));
+                }
             }
         }
-    }
-    if cfg!(target_os = "macos") {
-        let out = cmd("df", &["-Tk", path]);
-        let lines: Vec<&str> = out.lines().collect();
-        if let Some(p) = lines.get(1) {
-            let v: Vec<&str> = p.split_whitespace().collect();
-            if let Some(f) = v.get(6) {
-                extra.push(("fs", f.to_string()));
+        if cfg!(target_os = "windows") {
+            let drive = path.chars().next().unwrap_or('C');
+            let out = cmd(
+                "powershell",
+                &[
+                    "-NoProfile",
+                    "-Command",
+                    &format!(
+                        "$d=Get-PSDrive -Name {drive}; $v=Get-Volume -DriveLetter {drive}; \"$($v.FileSystem)|$($v.FileSystemLabel)|$($v.DriveType)\""
+                    ),
+                ],
+            );
+            let p: Vec<&str> = out.split('|').collect();
+            if let Some(v) = p.first() {
+                extra.push(("fs", v.to_string()));
             }
-        }
-    }
-    if cfg!(target_os = "windows") {
-        let drive = path.chars().next().unwrap_or('C');
-        let out = cmd(
-            "powershell",
-            &[
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "$d=Get-PSDrive -Name {drive}; $v=Get-Volume -DriveLetter {drive}; \"$($v.FileSystem)|$($v.FileSystemLabel)|$($v.DriveType)\""
-                ),
-            ],
-        );
-        let p: Vec<&str> = out.split('|').collect();
-        if let Some(v) = p.first() {
-            extra.push(("fs", v.to_string()));
-        }
-        if let Some(v) = p.get(1) {
-            extra.push(("label", v.to_string()));
-        }
-        if let Some(v) = p.get(2) {
-            extra.push(("type", v.to_string()));
+            if let Some(v) = p.get(1) {
+                extra.push(("label", v.to_string()));
+            }
+            if let Some(v) = p.get(2) {
+                extra.push(("type", v.to_string()));
+            }
         }
     }
     with_fields(base, &extra)
