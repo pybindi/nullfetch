@@ -128,15 +128,24 @@ pub fn render_info_lines_spec(
     opts: &crate::Opts,
     accent: Option<(u8, u8, u8)>,
 ) -> Vec<String> {
-    let mut max_label = 0usize;
-    for s in specs {
-        if s.is_builtin() {
-            max_label = max_label.max(s.display_key().len());
-        }
-    }
+    // Labels are needed twice (width calculation and rendering), so build
+    // them once instead of allocating a String for every module twice.
+    let labels: Vec<String> = specs
+        .iter()
+        .map(|s| {
+            if s.is_builtin() {
+                s.display_key()
+            } else {
+                String::new()
+            }
+        })
+        .collect();
+    let max_label = labels.iter().map(|l| l.chars().count()).max().unwrap_or(0);
     let mut out = vec![];
+    let empty = Value::Text(String::new());
+    let missing = Value::Text("?".into());
     let ac = accent.map(|(r, g, b)| ansi_rgb(r, g, b));
-    for s in specs {
+    for (i, s) in specs.iter().enumerate() {
         if s.kind == "break" {
             out.push(String::new());
             continue;
@@ -150,28 +159,22 @@ pub fn render_info_lines_spec(
             continue;
         }
         if s.kind == "title" || s.kind == "custom" {
-            let v = data
-                .get(&s.kind)
-                .cloned()
-                .unwrap_or(Value::Text(String::new()));
+            let v = data.get(&s.kind).unwrap_or(&empty);
             let txt = if let Some(t) = &s.format {
-                crate::format_with_template(t, &s.kind, &v)
+                crate::format_with_template(t, &s.kind, v)
             } else {
-                crate::modules::value_text(&v)
+                crate::modules::value_text(v)
             };
             out.push(txt);
             continue;
         }
-        let v = data
-            .get(&s.kind)
-            .cloned()
-            .unwrap_or(Value::Text("?".into()));
+        let v = data.get(&s.kind).unwrap_or(&missing);
         let val = if let Some(t) = &s.format {
-            crate::format_with_template(t, &s.kind, &v)
+            crate::format_with_template(t, &s.kind, v)
         } else {
-            format_value(&v, opts.bar_width, &opts.bar_style, opts.ascii)
+            format_value(v, opts.bar_width, &opts.bar_style, opts.ascii)
         };
-        let lbl = s.display_key();
+        let lbl = &labels[i];
         let key_ac = s
             .key_color
             .as_deref()

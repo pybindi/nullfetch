@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from conftest import run, ENV
 import os, subprocess
+import pytest
 
 def run_cfg(*args, xdg):
     e = ENV.copy(); e["XDG_CONFIG_HOME"]=str(xdg)
@@ -110,6 +111,32 @@ def test_settings_block_and_unknown_keys(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "theme: gruvbox [config]" in r.stdout
     assert "bar: blocks x 9 [config]" in r.stdout
+
+
+def test_module_format_keeps_extra_fields(tmp_path):
+    xdg = tmp_path / "config"
+    _write(xdg / "nullfetch" / "config.json", json.dumps({
+        "modules": [{"type": "cpu", "format": "{cores} cores / {vendor}"}],
+    }))
+    r = run_cfg("--no-cache", "--no-color", "--logo", "none", xdg=xdg)
+    assert r.returncode == 0, r.stderr
+    assert "{" not in r.stdout
+    assert "cores /" in r.stdout
+
+
+def test_detailed_json_keeps_extras():
+    has_thermal = any(
+        os.path.exists(p)
+        for p in (
+            "/sys/class/thermal/thermal_zone0/temp",
+            "/sys/class/hwmon/hwmon0/temp1_input",
+        )
+    )
+    if not has_thermal:
+        pytest.skip("no thermal sensor available")
+    r = run("--only", "cpu", "--logo", "none", "--json=detailed")
+    assert r.returncode == 0, r.stderr
+    assert "temp_c" in json.loads(r.stdout)["cpu"]
 
 
 def test_custom_preset(tmp_path):

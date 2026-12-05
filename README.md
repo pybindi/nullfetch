@@ -26,13 +26,13 @@ v3 is Rust-native and aimed at quick startup with practical modules.
 
 | Command | Median | Min |
 |---|---:|---:|
-| `nullfetch --no-color --logo none` (8 default fields) | 2.4 ms | 2.1 ms |
-| `nullfetch --no-color --logo none --json` | 2.4 ms | 2.1 ms |
-| `nullfetch --only os,kernel,cpu,ram --no-color --logo none` | 2.4 ms | 2.1 ms |
-| `nullfetch --all --no-network --no-color --logo none` (warm cache) | 3.6 ms | 3.4 ms |
-| `fastfetch --logo none` | 8.0 ms | 7.3 ms |
+| `nullfetch --no-color --logo none` (8 default fields) | 1.5 ms | 1.4 ms |
+| `nullfetch --no-color --logo none --json` | 1.5 ms | 1.4 ms |
+| `nullfetch --only os,kernel,cpu,ram --no-color --logo none` | 1.3 ms | 1.1 ms |
+| `nullfetch --all --no-network --no-color --logo none` (warm cache) | 3.2 ms | 2.9 ms |
+| `fastfetch --logo none` | 8.4 ms | 7.8 ms |
 
-Results depend on hardware, OS, cache, and selected modules. v3.2 avoids spawning `stty` and caches `/etc/os-release`, which cuts several milliseconds on terminals where process creation is expensive.
+Results depend on hardware, OS, cache, and selected modules. v3.2 avoids spawning `stty`, reads `/proc` instead of spawning `uname`, and skips hardware probes that only feed optional fields (such as the ACPI thermal zone) for plain text output.
 
 ## Install
 

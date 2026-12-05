@@ -905,12 +905,9 @@ fn worker_count() -> usize {
     {
         return n.min(64);
     }
-    let cpu = thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
     // Mostly file reads and short process spawns: one worker per logical CPU
     // (capped) overlaps slow modules without excessive thread setup.
-    cpu.clamp(2, 6)
+    modules::logical_cpus().clamp(2, 6)
 }
 
 /// Modules that are aliases of the same detector only need to be collected once.
@@ -925,6 +922,7 @@ fn run_jobs(
     jobs: Vec<String>,
     cache_ttl: i64,
     use_cache: bool,
+    record_timings: bool,
 ) -> (
     BTreeMap<String, modules::Value>,
     std::collections::HashMap<String, f64>,
@@ -932,7 +930,7 @@ fn run_jobs(
     let mut data = BTreeMap::new();
     let mut timings = std::collections::HashMap::new();
     for f in jobs {
-        let t = Instant::now();
+        let t = record_timings.then(Instant::now);
         let ttl = if use_cache && (f.starts_with("command:") || is_slow(&f)) {
             cache_ttl
         } else {
@@ -952,7 +950,9 @@ fn run_jobs(
         } else {
             modules::get(&f)
         };
-        timings.insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
+        if let Some(t) = t {
+            timings.insert(f.clone(), t.elapsed().as_secs_f64() * 1000.0);
+        }
         data.insert(f, v);
     }
     (data, timings)
@@ -962,6 +962,7 @@ fn collect(
     specs: &[ModuleSpec],
     cache_ttl: i64,
     use_cache: bool,
+    record_timings: bool,
 ) -> (
     BTreeMap<String, modules::Value>,
     std::collections::HashMap<String, f64>,
@@ -991,23 +992,30 @@ fn collect(
     let mut jobs: Vec<String> = aliases.iter().map(|(c, _)| c.clone()).collect();
     jobs.sort_by_key(|f| !is_slow(f));
 
-    let (base, base_timings) = if jobs.len() <= 2 || worker_count() <= 1 {
+    // Few jobs do not benefit from a full worker pool; keep two workers for
+    // the default set and grow only when there is enough work to overlap.
+    let desired = worker_count().min(jobs.len());
+    let by_work = jobs.len().div_ceil(4).max(1);
+    let workers = desired.min(by_work.max(2));
+
+    let (mut base, base_timings) = if jobs.len() <= 3 || workers <= 1 {
         // For tiny workloads thread creation costs more than it saves.
-        run_jobs(jobs, cache_ttl, use_cache)
+        run_jobs(jobs, cache_ttl, use_cache, record_timings)
     } else {
         // Static round-robin chunks avoid a shared queue and mutexes entirely:
         // each worker owns its jobs and merges results once at the end.
-        let worker_count = worker_count().min(jobs.len());
-        let mut parts = vec![Vec::new(); worker_count];
+        let mut parts = vec![Vec::new(); workers];
         for (i, job) in jobs.into_iter().enumerate() {
-            parts[i % worker_count].push(job);
+            parts[i % workers].push(job);
         }
-        let mut handles = Vec::with_capacity(worker_count);
+        let mut handles = Vec::with_capacity(workers);
         for part in parts {
             if part.is_empty() {
                 continue;
             }
-            handles.push(thread::spawn(move || run_jobs(part, cache_ttl, use_cache)));
+            handles.push(thread::spawn(move || {
+                run_jobs(part, cache_ttl, use_cache, record_timings)
+            }));
         }
         let mut data = BTreeMap::new();
         let mut timings = std::collections::HashMap::new();
@@ -1023,13 +1031,25 @@ fn collect(
     let mut data = BTreeMap::new();
     let mut timings = std::collections::HashMap::new();
     for (canon, names) in aliases {
-        let Some(v) = base.get(&canon).cloned() else {
+        let t = base_timings.get(&canon).copied().unwrap_or(0.0);
+        if names.len() == 1 {
+            // Move the value instead of cloning the common single-name case.
+            if let Some(v) = base.remove(&canon) {
+                data.insert(names[0].clone(), v);
+                if record_timings {
+                    timings.insert(names[0].clone(), t);
+                }
+            }
+            continue;
+        }
+        let Some(v) = base.get(&canon) else {
             continue;
         };
-        let t = base_timings.get(&canon).copied().unwrap_or(0.0);
         for name in names {
             data.insert(name.clone(), v.clone());
-            timings.insert(name, t);
+            if record_timings {
+                timings.insert(name, t);
+            }
         }
     }
     (data, timings)
@@ -1201,10 +1221,20 @@ pub(crate) fn truncate_visible(s: &str, max: usize, ascii: bool) -> String {
     out
 }
 
+fn push_output_line(out: &mut String, line: &str, width: usize, ascii: bool) {
+    if width == usize::MAX {
+        out.push_str(line);
+    } else {
+        out.push_str(&truncate_visible(line, width, ascii));
+    }
+    out.push('\n');
+}
+
 fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, opts: &Opts) {
     let accent = render::resolve_accent(opts.accent.as_deref(), &opts.theme, &opts.logo_name);
     let (mut logo, _precolored) = get_logo(opts);
     let info = render::render_info_lines_spec(specs, data, opts, accent);
+    let mut out = String::new();
 
     if let Some(path) = &opts.image {
         let (c, l) = image::image_dims(opts.image_width, opts.image_height);
@@ -1216,34 +1246,25 @@ fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, op
             parse_bg(opts.image_bg.as_deref()),
         ) {
             Ok(img) => {
+                let width = opts.width.unwrap_or(usize::MAX);
                 if opts.image_position == "top" {
                     for l in &img.lines {
-                        println!(
-                            "{}",
-                            truncate_visible(l, opts.width.unwrap_or(usize::MAX), opts.ascii)
-                        );
+                        push_output_line(&mut out, l, width, opts.ascii);
                     }
                     for l in &info {
-                        println!(
-                            "{}",
-                            truncate_visible(l, opts.width.unwrap_or(usize::MAX), opts.ascii)
-                        );
+                        push_output_line(&mut out, l, width, opts.ascii);
                     }
+                    print!("{out}");
                     return;
                 }
                 if opts.image_position == "bottom" {
                     for l in &info {
-                        println!(
-                            "{}",
-                            truncate_visible(l, opts.width.unwrap_or(usize::MAX), opts.ascii)
-                        );
+                        push_output_line(&mut out, l, width, opts.ascii);
                     }
                     for l in &img.lines {
-                        println!(
-                            "{}",
-                            truncate_visible(l, opts.width.unwrap_or(usize::MAX), opts.ascii)
-                        );
+                        push_output_line(&mut out, l, width, opts.ascii);
                     }
+                    print!("{out}");
                     return;
                 }
                 logo = img.lines;
@@ -1257,9 +1278,10 @@ fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, op
 
     if logo.is_empty() {
         let width = opts.width.unwrap_or(usize::MAX);
-        for l in info {
-            println!("{}", truncate_visible(&l, width, opts.ascii));
+        for l in &info {
+            push_output_line(&mut out, l, width, opts.ascii);
         }
+        print!("{out}");
         return;
     }
     let width = opts.width.unwrap_or_else(|| term_width().0);
@@ -1272,14 +1294,15 @@ fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, op
     let stacked = width < logo_w + gap + 20;
     if stacked {
         for l in &logo {
-            println!("{}", truncate_visible(l, width, opts.ascii));
+            push_output_line(&mut out, l, width, opts.ascii);
         }
         if !opts.compact {
-            println!();
+            out.push('\n');
         }
         for l in &info {
-            println!("{}", truncate_visible(l, width, opts.ascii));
+            push_output_line(&mut out, l, width, opts.ascii);
         }
+        print!("{out}");
         return;
     }
     let info_w = width.saturating_sub(logo_w + gap);
@@ -1289,12 +1312,16 @@ fn render_text(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, op
         let r = info.get(i).map(|s| s.as_str()).unwrap_or("");
         let lpad = render::pad_visible(l, logo_w);
         if r.is_empty() {
-            println!("{}", truncate_visible(lpad.trim_end(), width, opts.ascii));
+            push_output_line(&mut out, lpad.trim_end(), width, opts.ascii);
         } else {
             let r = truncate_visible(r, info_w, opts.ascii);
-            println!("{}{}{}", lpad, " ".repeat(gap), r);
+            out.push_str(&lpad);
+            out.push_str(&" ".repeat(gap));
+            out.push_str(&r);
+            out.push('\n');
         }
     }
+    print!("{out}");
 }
 
 #[cfg(unix)]
@@ -1367,14 +1394,18 @@ fn compact_json_value(v: &modules::Value) -> Value {
     }
 }
 
-fn print_json(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, mode: &str) {
-    let mut m = Map::new();
-    let detailed = mode == "detailed";
-    let default_only = specs.len() == FIELDS.len()
+fn json_default_shape(specs: &[ModuleSpec]) -> bool {
+    specs.len() == FIELDS.len()
         && specs.iter().zip(FIELDS.iter()).all(|(a, b)| a.kind == *b)
         && specs
             .iter()
-            .all(|s| s.format.is_none() && s.key.is_none() && !s.hide);
+            .all(|s| s.format.is_none() && s.key.is_none() && !s.hide)
+}
+
+fn print_json(specs: &[ModuleSpec], data: &BTreeMap<String, modules::Value>, mode: &str) {
+    let mut m = Map::new();
+    let detailed = mode == "detailed";
+    let default_only = json_default_shape(specs);
     let kinds: Vec<String> = if default_only {
         FIELDS.iter().map(|s| s.to_string()).collect()
     } else {
@@ -1753,6 +1784,12 @@ fn print_help() {
 }
 
 fn main() -> ExitCode {
+    // Act like a normal Unix filter when the reader goes away, e.g.
+    // `nullfetch | head`: terminate quietly instead of panicking on EPIPE.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let pre = parse_args(&args);
     if pre.reset_config {
@@ -1956,7 +1993,15 @@ fn main() -> ExitCode {
     }
 
     let started = Instant::now();
-    let (data, timings) = collect(&specs, opts.cache_ttl, !opts.no_cache);
+    // Field-level data is only observable through full JSON or a `{field}`
+    // template; plain/default output can skip the expensive optional probes.
+    let needs_fields = if opts.format == "json" {
+        opts.json_mode == "detailed" || !json_default_shape(&specs)
+    } else {
+        specs.iter().any(|s| s.format.is_some())
+    };
+    modules::set_fields_needed(needs_fields);
+    let (data, timings) = collect(&specs, opts.cache_ttl, !opts.no_cache, opts.timing);
     if opts.timing {
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
         let mut tv: Vec<_> = timings.iter().collect();

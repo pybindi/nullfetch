@@ -1,13 +1,37 @@
 use serde_json::{Value as J, json};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static OS_RELEASE: OnceLock<String> = OnceLock::new();
 static DISTRO_ID: OnceLock<String> = OnceLock::new();
+static LOGICAL_CPUS: OnceLock<usize> = OnceLock::new();
+static FIELDS_NEEDED: AtomicBool = AtomicBool::new(true);
+
+/// Extra fields (JSON output or `{field}` templates) are optional for plain
+/// text output. Modules can use this to skip hardware probes that only feed
+/// those fields, such as the slow ACPI thermal-zone read.
+pub fn set_fields_needed(needed: bool) {
+    FIELDS_NEEDED.store(needed, Ordering::Relaxed);
+}
+
+fn fields_needed() -> bool {
+    FIELDS_NEEDED.load(Ordering::Relaxed)
+}
+
+/// Logical CPU count, queried once for both the worker pool and CPU module.
+pub fn logical_cpus() -> usize {
+    *LOGICAL_CPUS.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+    })
+}
 
 /// `/etc/os-release` is read once per process instead of once per module.
 fn os_release_text() -> &'static str {
@@ -465,10 +489,14 @@ pub fn detect_distro_id() -> String {
 
 fn kernel() -> String {
     if cfg!(target_os = "linux") {
-        return read("/proc/sys/kernel/osrelease")
-            .trim()
-            .to_string()
-            .if_empty(cmd("uname", &["-r"]));
+        // Read the proc file first; only fall back to spawning `uname` when it
+        // is unavailable. (Passing `cmd(...)` to `if_empty` would run it
+        // unconditionally because arguments are evaluated eagerly.)
+        let v = read("/proc/sys/kernel/osrelease").trim().to_string();
+        if !v.is_empty() {
+            return v;
+        }
+        return cmd("uname", &["-r"]).if_empty("?".into());
     }
     if cfg!(target_os = "windows") {
         let v = cmd(
@@ -646,19 +674,20 @@ fn loadavg() -> String {
 fn info_cpu() -> Value {
     let mut f = std::collections::BTreeMap::new();
     let mut name = String::new();
-    let cores = std::thread::available_parallelism()
-        .map(|n| n.get().to_string())
-        .unwrap_or("?".into());
+    let cores = logical_cpus().to_string();
     f.insert("cores".into(), cores.clone());
     if cfg!(target_os = "linux") {
-        let s = read("/proc/cpuinfo");
-        for line in s.lines() {
-            let l = line.to_lowercase();
-            if l.starts_with("model name")
-                && let Some((_, v)) = line.split_once(':')
-            {
-                name = v.trim().to_string();
-                break;
+        // CPU model is near the top; stop at the first match instead of
+        // reading every core's section of /proc/cpuinfo.
+        if let Ok(file) = fs::File::open("/proc/cpuinfo") {
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                let l = line.to_lowercase();
+                if l.starts_with("model name")
+                    && let Some((_, v)) = line.split_once(':')
+                {
+                    name = v.trim().to_string();
+                    break;
+                }
             }
         }
         if let Ok(freq) =
@@ -818,26 +847,45 @@ fn info_gpu() -> Value {
     Value::Info { text, fields: f }
 }
 fn pci_lookup(vendor: &str, device: &str) -> Option<String> {
-    let v = vendor.trim_start_matches("0x").to_lowercase();
-    let d = device.trim_start_matches("0x").to_lowercase();
-    static PCI_IDS: OnceLock<String> = OnceLock::new();
-    let db = PCI_IDS.get_or_init(|| read("/usr/share/hwdata/pci.ids"));
-    if db.is_empty() {
+    let v = vendor.trim_start_matches("0x").trim();
+    let d = device.trim_start_matches("0x").trim();
+    if v.len() < 4 || d.len() < 4 {
         return None;
     }
+    let v = &v[..4];
+    let d = &d[..4];
+    // `pci.ids` is ~1.6 MB. Stream it and stop at the end of the matching
+    // vendor block instead of allocating and scanning the whole file.
+    let file = fs::File::open("/usr/share/hwdata/pci.ids").ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
     let mut in_vendor = false;
-    for line in db.lines() {
-        if line.starts_with('#') || line.trim().is_empty() {
+    let mut seen_vendor = false;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).ok()? == 0 {
+            break;
+        }
+        let l = line.trim_end_matches(['\n', '\r']);
+        if l.is_empty() || l.starts_with('#') {
             continue;
         }
-        if !line.starts_with('\t') {
-            in_vendor = line.starts_with(&v);
+        if !l.starts_with('\t') {
+            if seen_vendor {
+                break;
+            }
+            if l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(v)) {
+                in_vendor = true;
+                seen_vendor = true;
+            }
             continue;
         }
-        if in_vendor && line.starts_with('\t') && !line.starts_with("\t\t") {
-            let l = line.trim_start();
-            if l.starts_with(&d) {
-                let name = l[d.len()..].trim();
+        if in_vendor && !l.starts_with("\t\t") {
+            let l = l.trim_start_matches('\t');
+            if l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(d))
+                && let Some(name) = l.get(4..)
+            {
+                let name = name.trim();
                 if !name.is_empty() {
                     return Some(name.to_string());
                 }
@@ -2208,6 +2256,12 @@ fn cpu_temp_linux() -> String {
         if let Ok(rd) = fs::read_dir(dir) {
             for e in rd.flatten() {
                 if dir.ends_with("thermal") {
+                    // The thermal directory also contains cooling devices,
+                    // which have no `temp` file; skip them without a failed
+                    // open for every entry.
+                    if !e.file_name().to_string_lossy().starts_with("thermal_zone") {
+                        continue;
+                    }
                     let t = read(e.path().join("temp")).trim().to_string();
                     if let Ok(v) = t.parse::<f64>() {
                         if v > 1000.0 {
@@ -2281,7 +2335,11 @@ fn deep_cpu() -> Value {
         if !load.is_empty() {
             extra.push(("load", load));
         }
-        let temp = cpu_temp_linux();
+        let temp = if fields_needed() {
+            cpu_temp_linux()
+        } else {
+            String::new()
+        };
         if !temp.is_empty() {
             extra.push(("temp_c", temp));
         }
