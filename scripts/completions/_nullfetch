@@ -14,6 +14,19 @@ _nullfetch() {
         '--logo-file[custom ASCII art file]:file:_files' \
         '--logo-color-1[primary logo color]:color:' \
         '--logo-color-2[secondary logo color]:color:' \
+        '--logo-color[comma-separated logo palette]:colors:' \
+        '--logo-colors[comma-separated logo palette]:colors:' \
+        '--logo-position[logo position]:position:(left right top bottom none)' \
+        '--gap[spaces between logo and info]:spaces:' \
+        '--key-width[fixed label width or auto]:width:' \
+        '--key-align[label alignment]:side:(left right)' \
+        '--padding-left[left padding]:spaces:' \
+        '--padding-top[top padding]:spaces:' \
+        '--padding-bottom[bottom padding]:spaces:' \
+        '--title[templated line above modules]:template:' \
+        '--footer[templated line below modules]:template:' \
+        '--color-slot[set a color slot]:slot=colors:' \
+        '--export-config[write effective config as JSON]:file:_files' \
         '--image[image to show]:file:_files' \
         '--image-file[image to show]:file:_files' \
         '--image-mode[image renderer]:mode:('"$image_modes"')' \

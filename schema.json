@@ -27,25 +27,215 @@
             },
             "color2": {
               "type": "string"
+            },
+            "position": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "none"
+              ]
+            },
+            "colors": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "color": {
+              "type": "string"
             }
           }
         }
       ]
     },
     "theme": {
-      "type": "string",
-      "enum": [
-        "default",
-        "mono",
-        "light",
-        "neon",
-        "dark",
-        "nord",
-        "gruvbox",
-        "dracula",
-        "tokyo",
-        "solarized",
-        "matrix"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "default",
+            "mono",
+            "light",
+            "neon",
+            "dark",
+            "nord",
+            "gruvbox",
+            "dracula",
+            "tokyo",
+            "solarized",
+            "matrix"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "base": {
+              "type": "string",
+              "enum": [
+                "default",
+                "mono",
+                "light",
+                "neon",
+                "dark",
+                "nord",
+                "gruvbox",
+                "dracula",
+                "tokyo",
+                "solarized",
+                "matrix"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "accent": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "key": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "value": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "logo": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "separator": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "title": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "footer": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "good": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "warn": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            },
+            "bad": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
+            }
+          },
+          "description": "Theme object: a built-in base plus color slots. Slots accept a color or an array of colors."
+        }
       ]
     },
     "color": {
@@ -75,7 +265,8 @@
         "full",
         "dev",
         "server"
-      ]
+      ],
+      "description": "Built-in preset (minimal, full, dev, server) or a config preset name; comma-separated names compose in order."
     },
     "bar": {
       "type": "object",
@@ -261,6 +452,169 @@
               "enabled": {
                 "type": "boolean",
                 "description": "Set false to skip this module."
+              },
+              "colorBy": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "default": "percent"
+                        },
+                        "gte": {
+                          "type": "number"
+                        },
+                        "gt": {
+                          "type": "number"
+                        },
+                        "lte": {
+                          "type": "number"
+                        },
+                        "lt": {
+                          "type": "number"
+                        },
+                        "equals": {
+                          "type": "string"
+                        },
+                        "notEquals": {
+                          "type": "string"
+                        },
+                        "contains": {
+                          "type": "string"
+                        },
+                        "notContains": {
+                          "type": "string"
+                        },
+                        "startsWith": {
+                          "type": "string"
+                        },
+                        "endsWith": {
+                          "type": "string"
+                        },
+                        "color": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "color"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "op": {
+                          "type": "string",
+                          "enum": [
+                            "lt",
+                            "lte",
+                            "gt",
+                            "gte",
+                            "eq",
+                            "equals",
+                            "notEquals",
+                            "contains",
+                            "notContains",
+                            "startsWith",
+                            "endsWith"
+                          ]
+                        },
+                        "field": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "oneOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "color": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "op",
+                        "color"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "properties": {
+                        "default": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "color": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "color"
+                      ]
+                    }
+                  ]
+                },
+                "description": "First matching rule chooses the value color; a default rule is a fallback."
+              },
+              "valueColorBy": {
+                "type": "array",
+                "description": "Alias for colorBy."
+              },
+              "style": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ],
+                "description": "Text styles: bold, dim, italic, underline."
+              },
+              "transform": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ],
+                "description": "Text transforms: upper, lower, trim, replace:from:to, prefix:text, suffix:text, truncate:N."
+              },
+              "join": {
+                "type": "string",
+                "description": "Join multiline values or field values with this separator."
+              },
+              "map": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Literal substring replacements applied to the rendered value/template output."
+              },
+              "when": {
+                "type": "string",
+                "description": "Conditional visibility, e.g. '{cpu.cores} >= 4', 'not {battery.percent} < 20', or '{battery.status} == Charging'."
+              },
+              "default": {
+                "type": "string",
+                "description": "Fallback value when the module value is missing/empty."
               }
             },
             "description": "Built-in module (for example cpu, gpu, ram, display, theme) or command:<name>:<command>."
@@ -367,7 +721,35 @@
       "additionalProperties": {
         "type": "object",
         "additionalProperties": true,
-        "description": "A named config overlay, selected with --preset or NULLFETCH_PRESET."
+        "properties": {
+          "extends": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "include": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "description": "A named config overlay, selected with --preset or NULLFETCH_PRESET. extends/include composes other config or built-in presets."
       }
     },
     "json": {
@@ -390,6 +772,315 @@
     },
     "timing": {
       "type": "boolean"
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Named color slots. Colors are hex values or named colors; arrays cycle per line/value.",
+      "properties": {
+        "accent": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "key": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "logo": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "separator": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "title": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "footer": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "good": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "warn": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "bad": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          ]
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Layout and decoration options.",
+      "properties": {
+        "gap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "logoPosition": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "none"
+          ]
+        },
+        "keyWidth": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "auto"
+              ]
+            }
+          ]
+        },
+        "keyAlign": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ]
+        },
+        "padding": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "left": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "right": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "top": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bottom": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "footer": {
+          "type": "string"
+        },
+        "separator": {
+          "type": "string"
+        },
+        "compact": {
+          "type": "boolean"
+        }
+      }
+    },
+    "title": {
+      "type": "string",
+      "description": "Templated line printed above modules."
+    },
+    "footer": {
+      "type": "string",
+      "description": "Templated line printed below modules."
+    },
+    "gap": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "logo-position": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "none"
+      ]
+    },
+    "logoPosition": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "none"
+      ]
+    },
+    "key-width": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "string",
+          "enum": [
+            "auto"
+          ]
+        }
+      ]
+    },
+    "key-align": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "padding-left": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "padding-top": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "padding-bottom": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "logo-color": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
     }
   }
 }

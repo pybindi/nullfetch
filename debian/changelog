@@ -1,3 +1,10 @@
+nullfetch (3.3.0) unstable; urgency=medium
+
+  * Stronger customization: layout (gap/position/padding/key width/align), title/footer.
+  * Logo colors/palette, module style/when/default/colorBy, cross-field templates.
+
+ -- pybindi <132544346+pybindi@users.noreply.github.com>  Sat, 26 Dec 2026 12:00:00 +0000
+
 nullfetch (3.2.0) unstable; urgency=medium
 
   * Config v2: includes/extends, presets, settings block, env overrides.

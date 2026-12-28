@@ -338,8 +338,18 @@ pub const EXAMPLE_CONFIG: &str = r##"{
   // Relative paths are resolved from this file. `~` is expanded.
   // "include": ["~/.config/nullfetch/base.jsonc", "themes/nord"],
 
-  "logo": "auto",          // logo name, "auto" or "none"
-  "theme": "default",      // default mono light neon dark nord gruvbox dracula tokyo solarized matrix
+  "logo": {
+    "type": "auto",        // logo name, "auto" or "none"
+    "position": "left",    // left right top bottom none
+    "colors": ["#7aa2f7", "#c0caf5"] // palette cycles per logo line
+  },
+  "theme": {
+    "base": "default",     // default mono light neon dark nord gruvbox dracula tokyo solarized matrix
+    // Optional color slots override the theme: accent, key, value, logo,
+    // separator, title, footer, good, warn, bad. Values may be arrays.
+    "key": "#7aa2f7",
+    "separator": "#4c566a"
+  },
   "color": "auto",         // auto always never
   "accent": "#7aa2f7",     // optional accent (hex or named color)
   "separator": ": ",
@@ -347,7 +357,29 @@ pub const EXAMPLE_CONFIG: &str = r##"{
   "ascii": false,
   "bar": { "style": "blocks", "width": 12 },
 
+  // Layout: spacing, label alignment, padding, and optional templated title/footer.
+  "layout": {
+    "gap": 2,
+    "logoPosition": "left",
+    "keyWidth": "auto",
+    "keyAlign": "right",
+    "padding": { "left": 0, "top": 0, "bottom": 0 },
+    // "title": "{user}@{host}",
+    // "footer": "{os} · {kernel}"
+  },
+
   // Visible modules, in order. Strings are shortcuts for {"type": "..."}.
+  // Module objects can add format, colorBy, style, transform, join, map,
+  // when, default, keyColor, valueColor, prefix, suffix, separator,
+  // align, maxWidth, and hide. Examples:
+  //   { "type": "cpu", "transform": ["upper"], "style": ["bold"] }
+  //   { "type": "ram", "colorBy": [
+  //       { "gte": 90, "color": "bad" },
+  //       { "gte": 60, "color": "warn" },
+  //       { "default": true, "color": "good" } ] }
+  //   { "type": "os", "map": { "Arch Linux": "Arch" } }
+  //   { "type": "battery", "when": "{battery.percent} >= 20" }
+  //   { "type": "display", "format": "{resolution} @ {refresh_hz} Hz" }
   "modules": [
     "user",
     "host",
@@ -361,12 +393,18 @@ pub const EXAMPLE_CONFIG: &str = r##"{
 
   // Reusable presets: use with --preset NAME or NULLFETCH_PRESET=NAME.
   // A preset is merged over this file before command-line arguments are applied.
+  // Presets can compose config or built-in presets with "extends".
   "presets": {
     "quick": {
       "logo": "none",
       "modules": ["os", "kernel", "cpu", "ram"]
     },
+    "work": {
+      "extends": "quick",
+      "layout": { "gap": 1 }
+    },
     "laptop": {
+      "extends": "minimal",
       "modules": ["user", "host", "os", "kernel", "cpu", "gpu", "ram", "battery", "network", "display"]
     }
   }

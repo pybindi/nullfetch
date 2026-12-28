@@ -132,6 +132,9 @@ nullfetch --format json
 nullfetch --json=compact
 nullfetch --format markdown --only os,cpu,ram
 nullfetch --oneline
+nullfetch --title "{user}@{host}" --footer "{os}"
+nullfetch --color-slot key="#7aa2f7" --color-slot value="#c0caf5"
+nullfetch --export-config > ~/.config/nullfetch/exported.json
 nullfetch --doctor
 nullfetch --timing
 ```
@@ -197,6 +200,25 @@ JSONC is supported (comments and trailing commas). Settings can be top-level or 
   // Inherit a base file first; this file wins.
   "include": ["./base.jsonc", "~/themes/nord"],
 
+  "logo": {
+    "type": "auto",
+    "position": "left",
+    "colors": ["#7aa2f7", "#c0caf5"]
+  },
+  "theme": {
+    "base": "nord",
+    "key": "#88c0d0",
+    "separator": "#4c566a"
+  },
+  "layout": {
+    "gap": 3,
+    "keyAlign": "left",
+    "keyWidth": 10,
+    "padding": { "left": 1, "top": 1, "bottom": 1 },
+    "title": "{user}@{host}",
+    "footer": "{os} · {kernel}"
+  },
+
   "modules": [
     "os",
     {
@@ -207,13 +229,33 @@ JSONC is supported (comments and trailing commas). Settings can be top-level or 
       "keyColor": "#7aa2f7",
       "valueColor": "#c0caf5",
       "align": "right",
-      "maxWidth": 90
+      "maxWidth": 90,
+      "when": "{cpu.cores} >= 2",
+      "transform": ["trim"],
+      "style": ["bold"]
     },
-    { "type": "command:git:git branch --show-current", "key": "Git" },
-    { "type": "battery", "hide": true }
+    {
+      "type": "ram",
+      "colorBy": [
+        { "gte": 90, "color": "bad" },
+        { "gte": 60, "color": "warn" },
+        { "default": true, "color": "good" }
+      ]
+    },
+    { "type": "os", "map": { "Arch Linux": "Arch" } },
+    { "type": "battery", "default": "n/a" },
+    { "type": "command:git:git branch --show-current", "key": "Git", "hide": true }
   ]
 }
 ```
+
+### Layout, colors and module behavior
+
+- **Layout:** `layout.gap`, `layout.logoPosition` (`left`/`right`/`top`/`bottom`/`none`), `layout.keyWidth` (number or `"auto"`), `layout.keyAlign` (`left`/`right`), `layout.padding` (number or `{left,right,top,bottom}`), `layout.title`, `layout.footer`. The same options are available as `--gap`, `--logo-position`, `--key-width`, `--key-align`, `--padding-left/-top/-bottom`, `--title`, and `--footer`.
+- **Colors:** `theme` can be a built-in name or an object with `base` plus slots (`accent`, `key`, `value`, `logo`, `separator`, `title`, `footer`, `good`, `warn`, `bad`). The top-level `colors` object sets slots directly, and `--color-slot SLOT=COLOR[;COLOR...]` is repeatable. A slot may contain an array of colors; logo lines and values cycle through them.
+- **Logo palette:** `logo.colors` (or `--logo-colors r,g,b` / `--logo-color`) cycles colors line by line. `logo.position` or `--logo-position` places the logo.
+- **Module behavior:** `style` (`bold`, `dim`, `italic`, `underline`), `transform` (`upper`, `lower`, `trim`, `replace:from:to`, `prefix:text`, `suffix:text`, `truncate:N`), `join` (separator for multiline/field values), `map` (literal replacements applied to the rendered value and template output), `when` (conditional display such as `{cpu.cores} >= 4`, `not {battery.percent} < 20`, or `{battery.status} == Charging`), `default` (fallback when a value is missing), and `colorBy`/`valueColorBy` (first matching rule picks the value color; supports numeric `lt/lte/gt/gte/eq`, string `equals/notEquals/contains/notContains/startsWith/endsWith`, and a `default` fallback). Colors in rules can be hex, named colors, or slots such as `good`, `warn`, and `bad`.
+- **Titles, footers and templates** can reference modules and fields with `{module}` / `{module.field}` (for example `{ram.percent}` or `{cpu.cores}`). Modules referenced only by a template are collected automatically.
 
 ### Module options
 
@@ -224,7 +266,14 @@ JSONC is supported (comments and trailing commas). Settings can be top-level or 
 | `format` / `template` | Template using `{value}`/`{text}` and rich fields |
 | `prefix`, `suffix` | Literal text around the whole line |
 | `separator` | Per-module key/value separator |
-| `keyColor`, `valueColor` | Hex or named colors |
+| `keyColor`, `valueColor` | Hex or named colors or color slots |
+| `colorBy` / `valueColorBy` | Rules that color the value by its numeric or string fields |
+| `style` | `bold`, `dim`, `italic`, `underline` |
+| `transform` | `upper`, `lower`, `trim`, `replace:from:to`, `prefix:text`, `suffix:text`, `truncate:N` |
+| `join` | Separator for multiline values and field values |
+| `map` | Literal substring replacements (`{"old": "new"}`) |
+| `when` | Condition for showing the module |
+| `default` | Fallback text when the value is missing |
 | `align` | `left`, `right` (default) or `auto` |
 | `maxWidth` | Truncate the rendered line |
 | `hide` / `hidden` / `enabled: false` | Temporarily skip a module |
@@ -233,21 +282,30 @@ JSONC is supported (comments and trailing commas). Settings can be top-level or 
 
 `include`/`extends` accepts a string or an array. Relative paths resolve from the including file; objects are deep-merged and later files win.
 
-Presets are named config overlays:
+Presets are named config overlays. A preset may compose another config preset or a built-in preset with `extends` (or `include`), and `--preset` accepts a comma-separated list to layer presets in order:
 
 ```jsonc
 {
   "presets": {
-    "minimal": { "logo": "none", "modules": ["os", "kernel", "cpu", "ram"] },
-    "laptop": { "modules": ["user", "os", "cpu", "ram", "battery", "network"] }
+    "base": { "theme": "nord", "modules": ["os", "kernel", "cpu", "ram"] },
+    "laptop": {
+      "extends": "base",
+      "modules": ["user", "os", "cpu", "ram", "battery", "network"]
+    },
+    "compact": { "extends": "minimal", "layout": { "gap": 1 } }
   }
 }
 ```
 
 ```bash
 nullfetch --preset laptop        # built-in presets still work
+nullfetch --preset base,laptop   # later presets win
 NULLFETCH_PRESET=laptop nullfetch
+nullfetch --export-config        # print the effective config as JSON
+nullfetch --export-config out.json
 ```
+
+Cycles in preset composition and unknown names are reported as errors. Explicit CLI flags win over preset and config values.
 
 Environment overrides sit between the config file and CLI flags, so CLI always wins:
 
@@ -257,7 +315,7 @@ NULLFETCH_NO_COLOR=1 NULLFETCH_FORMAT=oneline nullfetch
 NULLFETCH_NO_NETWORK=1 nullfetch --all
 ```
 
-Supported: `NULLFETCH_CONFIG`, `NULLFETCH_THEME`, `NULLFETCH_LOGO`, `NULLFETCH_COLOR`, `NULLFETCH_ACCENT`, `NULLFETCH_SEPARATOR`, `NULLFETCH_FORMAT`, `NULLFETCH_PRESET`, `NULLFETCH_IMAGE`, `NULLFETCH_IMAGE_MODE`, `NULLFETCH_IMAGE_POSITION`, `NULLFETCH_BAR_STYLE`, `NULLFETCH_BAR_WIDTH`, `NULLFETCH_CACHE_TTL`, `NULLFETCH_NO_COLOR`, `NULLFETCH_NO_LOGO`, `NULLFETCH_NO_CACHE`, `NULLFETCH_NO_NETWORK`, `NULLFETCH_COMPACT`, `NULLFETCH_ASCII`, `NULLFETCH_ONELINE`, `NULLFETCH_ALL`, `NULLFETCH_TIMING`.
+Supported: `NULLFETCH_CONFIG`, `NULLFETCH_THEME`, `NULLFETCH_LOGO`, `NULLFETCH_COLOR`, `NULLFETCH_ACCENT`, `NULLFETCH_SEPARATOR`, `NULLFETCH_FORMAT`, `NULLFETCH_PRESET`, `NULLFETCH_IMAGE`, `NULLFETCH_IMAGE_MODE`, `NULLFETCH_IMAGE_POSITION`, `NULLFETCH_GAP`, `NULLFETCH_LOGO_POSITION`, `NULLFETCH_LOGO_COLORS`, `NULLFETCH_KEY_ALIGN`, `NULLFETCH_KEY_WIDTH`, `NULLFETCH_TITLE`, `NULLFETCH_FOOTER`, `NULLFETCH_BAR_STYLE`, `NULLFETCH_BAR_WIDTH`, `NULLFETCH_CACHE_TTL`, `NULLFETCH_NO_COLOR`, `NULLFETCH_NO_LOGO`, `NULLFETCH_NO_CACHE`, `NULLFETCH_NO_NETWORK`, `NULLFETCH_COMPACT`, `NULLFETCH_ASCII`, `NULLFETCH_ONELINE`, `NULLFETCH_ALL`, `NULLFETCH_TIMING`.
 
 ## Output formats
 

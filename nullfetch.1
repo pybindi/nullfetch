@@ -1,4 +1,4 @@
-.TH NULLFETCH 1 "2026-12-01" "nullfetch 3.2.0" "User Commands"
+.TH NULLFETCH 1 "2026-12-26" "nullfetch 3.3.0" "User Commands"
 .SH NAME
 nullfetch \- fast system fetch tool written in Rust
 .SH SYNOPSIS
@@ -32,6 +32,30 @@ Primary logo color.
 .BR \-\-logo\-color\-2 " " \fICOLOR\fR
 Secondary logo color.
 .TP
+.BR \-\-logo\-color " " \fICOLORS\fR ", " \-\-logo\-colors " " \fICOLORS\fR
+Comma-separated logo palette; lines cycle through the colors.
+.TP
+.BR \-\-logo\-position " " \fIPOS\fR
+Logo placement: \fIleft\fR, \fIright\fR, \fItop\fR, \fIbottom\fR, or \fInone\fR.
+.TP
+.BR \-\-gap " " \fIN\fR
+Spaces between the logo and the info column (default 2).
+.TP
+.BR \-\-key\-width " " \fIN\fR
+Pad labels to a fixed width, or \fIauto\fR (default) to use the widest label.
+.TP
+.BR \-\-key\-align " " \fISIDE\fR
+Label alignment: \fIright\fR (default) or \fIleft\fR.
+.TP
+.BR \-\-padding\-left " " \fIN\fR ", " \-\-padding\-top " " \fIN\fR ", " \-\-padding\-bottom " " \fIN\fR
+Add blank space around the output.
+.TP
+.BR \-\-title " " \fITEMPLATE\fR ", " \-\-footer " " \fITEMPLATE\fR
+Print a templated line above or below the modules. Placeholders such as \fB{user}\fR, \fB{host}\fR, \fB{os}\fR, or \fB{ram.percent}\fR are resolved automatically.
+.TP
+.BR \-\-color\-slot " " \fISLOT=COLOR[;COLOR...]\fR
+Set a theme color slot: \fIaccent\fR, \fIkey\fR, \fIvalue\fR, \fIlogo\fR, \fIseparator\fR, \fItitle\fR, \fIfooter\fR, \fIgood\fR, \fIwarn\fR, or \fIbad\fR. Repeatable.
+.TP
 .BR \-\-image " " \fIFILE\fR ", " \-\-image\-file " " \fIFILE\fR
 Show an image next to system information.
 .TP
@@ -62,7 +86,7 @@ Visual theme: \fIdefault\fR, \fImono\fR, \fIlight\fR, \fIneon\fR, \fIdark\fR,
 \fInord\fR, \fIgruvbox\fR, \fIdracula\fR, \fItokyo\fR, \fIsolarized\fR, \fImatrix\fR.
 .TP
 .BR \-\-preset " " \fINAME\fR
-Preset module set: built-in \fIminimal\fR, \fIfull\fR, \fIdev\fR, \fIserver\fR, or a name from the config \fBpresets\fR object.
+Preset module set: built-in \fIminimal\fR, \fIfull\fR, \fIdev\fR, \fIserver\fR, or a name from the config \fBpresets\fR object. Comma-separated names compose in order; a config preset may reference others with \fBextends\fR.
 .TP
 .B \-\-compact
 Use a tighter layout.
@@ -118,6 +142,9 @@ Print diagnostics.
 .B \-\-explain
 Show effective settings, their source (default/config/env/cli), and resolved modules.
 .TP
+.BI \-\-export\-config [=FILE]
+Write the effective configuration (settings, layout, colors, modules) as JSON. Without a file it prints to stdout. The result can be used as a normal config file.
+.TP
 .B \-\-list\-fields
 List available module fields.
 .TP
@@ -168,20 +195,46 @@ Set \fBNULLFETCH_CONFIG\fR or \fB--config\fR to override it.
 Settings may be top-level or grouped under \fBsettings\fR; unknown keys are ignored.
 Use \fBinclude\fR/\fBextends\fR to inherit files, \fBpresets\fR for named overlays,
 and \fBNULLFETCH_*\fR environment variables for one-shot overrides.
-Modules can be strings or objects:
+\fBtheme\fR may be a built-in name or an object with a \fBbase\fR and color slots,
+and the top-level \fBcolors\fR object sets slots directly. Layout is configured
+with \fBlayout\fR (\fBgap\fR, \fBlogoPosition\fR, \fBkeyWidth\fR, \fBkeyAlign\fR,
+\fBpadding\fR, \fBtitle\fR, \fBfooter\fR). Modules can be strings or objects:
 .PP
 .nf
 {
+  "logo": { "type": "auto", "position": "left", "colors": ["#7aa2f7", "#c0caf5"] },
+  "theme": { "base": "nord", "key": "#88c0d0", "separator": "#4c566a" },
+  "layout": { "gap": 3, "keyAlign": "left", "keyWidth": 10,
+              "padding": { "left": 1, "top": 1, "bottom": 1 },
+              "title": "{user}@{host}", "footer": "{os}" },
+  "presets": {
+    "base": { "theme": "nord", "modules": ["os", "kernel", "cpu", "ram"] },
+    "work": { "extends": "base", "layout": { "gap": 1 } }
+  },
   "modules": [
     "os",
     { "type": "cpu", "key": "CPU", "format": "{name} ({cores})",
-    "keyColor": "#7aa2f7", "valueColor": "#c0caf5",
-    "prefix": "  ", "align": "right", "maxWidth": 90 },
+      "keyColor": "#7aa2f7", "valueColor": "#c0caf5",
+      "prefix": "  ", "align": "right", "maxWidth": 90,
+      "when": "{cpu.cores} >= 4", "default": "n/a",
+      "style": ["bold"], "transform": ["upper", "replace:Intel:CPU"] },
+    { "type": "ram", "colorBy": [
+        { "gte": 90, "color": "bad" }, { "gte": 60, "color": "warn" },
+        { "default": true, "color": "good" } ] },
+    { "type": "os", "map": { "Arch Linux": "Arch" } },
+    { "type": "custom", "format": "{user} on {os} ({kernel})" },
     "separator",
-    { "type": "custom", "format": "hello" }
+    { "type": "kernel", "join": " " }
   ]
 }
 .fi
+.PP
+Module object keys include \fBkey\fR, \fBformat\fR, \fBkeyColor\fR, \fBvalueColor\fR,
+\fBcolorBy\fR/\fBvalueColorBy\fR, \fBstyle\fR, \fBtransform\fR, \fBjoin\fR,
+\fBmap\fR, \fBwhen\fR, \fBdefault\fR, \fBprefix\fR, \fBsuffix\fR, \fBseparator\fR,
+\fBalign\fR, \fBmaxWidth\fR, \fBhide\fR, and \fBenabled\fR. Placeholders in
+\fBtitle\fR, \fBfooter\fR, and module templates can reference other modules as
+\fB{module}\fR or \fB{module.field}\fR; needed modules are collected automatically.
 .SH FILES
 .TP
 .I ~/.config/nullfetch/config.json

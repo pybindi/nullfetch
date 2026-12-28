@@ -20,7 +20,7 @@ _nullfetch() {
         COMPREPLY=($(compgen -f -- "$cur"))
         return
         ;;
-    --accent | --image-bg | --logo-color-1 | --logo-color-2)
+    --accent | --image-bg | --logo-color-1 | --logo-color-2 | --logo-color | --logo-colors | --color-slot)
         COMPREPLY=($(compgen -W "black red green yellow blue magenta cyan white gray grey orange pink purple tux void arch debian ubuntu fedora opensuse alpine gentoo nixos manjaro mint kali raspbian pop" -- "$cur"))
         return
         ;;
@@ -44,6 +44,22 @@ _nullfetch() {
         COMPREPLY=($(compgen -W "side top bottom" -- "$cur"))
         return
         ;;
+    --logo-position)
+        COMPREPLY=($(compgen -W "left right top bottom none" -- "$cur"))
+        return
+        ;;
+    --key-align)
+        COMPREPLY=($(compgen -W "left right" -- "$cur"))
+        return
+        ;;
+    --key-width)
+        COMPREPLY=($(compgen -W "auto" -- "$cur"))
+        return
+        ;;
+    --export-config | --title | --footer)
+        COMPREPLY=()
+        return
+        ;;
     --bar-style)
         COMPREPLY=($(compgen -W "blocks ascii arrows dots lines" -- "$cur"))
         return
@@ -52,13 +68,13 @@ _nullfetch() {
         COMPREPLY=($(compgen -W "text json csv markdown oneline" -- "$cur"))
         return
         ;;
-    --width | --image-width | --image-height | --bar-width | --cache-ttl)
+    --width | --image-width | --image-height | --bar-width | --cache-ttl | --gap | --padding-left | --padding-top | --padding-bottom)
         COMPREPLY=()
         return
         ;;
     esac
 
-    COMPREPLY=($(compgen -W "--help --version --no-logo --logo --logo-file --logo-color-1 --logo-color-2 --image --image-file --image-mode --image-width --image-height --image-position --image-bg --accent --color --theme --preset --compact --no-color --ascii --width --oneline --list-logos --list-fields --list-image-modes --list-presets --save-config --show-config --reset-config --init-config --gen-config --doctor --set --config --all --separator --bar-width --bar-style --format --cache-ttl --no-cache --no-network --timing --only --json --json-compact --json-detailed --json-pretty --explain" -- "$cur"))
+    COMPREPLY=($(compgen -W "--help --version --no-logo --logo --logo-file --logo-color-1 --logo-color-2 --logo-color --logo-colors --logo-position --gap --key-width --key-align --padding-left --padding-top --padding-bottom --title --footer --color-slot --image-file --image-mode --image-width --image-height --image-position --image-bg --accent --color --theme --preset --compact --no-color --ascii --width --oneline --list-logos --list-fields --list-image-modes --list-presets --save-config --show-config --reset-config --init-config --gen-config --doctor --set --config --all --separator --bar-width --bar-style --format --cache-ttl --no-cache --no-network --timing --only --json --json-compact --json-detailed --json-pretty --explain --export-config" -- "$cur"))
 }
 
 complete -F _nullfetch nullfetch
